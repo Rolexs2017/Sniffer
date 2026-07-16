@@ -1,0 +1,265 @@
+/**
+ * @file sniff_can.c
+ * @brief CAN sniffer через MCP2515 (listen-only). У STM32F411 нет bxCAN.
+ */
+#include "sniff_can.h"
+#include "sniff_queue.h"
+#include "frame_proto.h"
+#include "sniffer_config.h"
+#include "main.h"
+#include <string.h>
+
+extern SPI_HandleTypeDef hspi1;
+
+/* MCP2515 instructions / regs */
+#define MCP_RESET       0xC0
+#define MCP_READ        0x03
+#define MCP_WRITE       0x02
+#define MCP_READ_STATUS 0xA0
+#define MCP_BITMOD      0x05
+#define MCP_RTS_RX0     0x90
+
+#define MCP_CANSTAT     0x0E
+#define MCP_CANCTRL     0x0F
+#define MCP_CNF1        0x2A
+#define MCP_CNF2        0x29
+#define MCP_CNF3        0x28
+#define MCP_CANINTE     0x2B
+#define MCP_CANINTF     0x2C
+#define MCP_RXB0CTRL    0x60
+#define MCP_RXB0SIDH    0x61
+
+#define MCP_REQOP_MASK  0xE0
+#define MCP_REQOP_CONFIG 0x80
+#define MCP_REQOP_LISTEN 0x60
+#define MCP_RX0IF       0x01
+#define MCP_RX1IF       0x02
+
+static bool s_enabled = true;
+static bool s_present;
+static uint32_t s_bitrate = SNIFF_CAN_BITRATE;
+
+static void cs_low(void)
+{
+    HAL_GPIO_WritePin(MCP2515_CS_PORT, MCP2515_CS_PIN, GPIO_PIN_RESET);
+}
+
+static void cs_high(void)
+{
+    HAL_GPIO_WritePin(MCP2515_CS_PORT, MCP2515_CS_PIN, GPIO_PIN_SET);
+}
+
+static uint8_t spi_txrx(uint8_t v)
+{
+    uint8_t r = 0;
+    (void)HAL_SPI_TransmitReceive(&hspi1, &v, &r, 1, 50);
+    return r;
+}
+
+static void mcp_write(uint8_t reg, uint8_t val)
+{
+    cs_low();
+    (void)spi_txrx(MCP_WRITE);
+    (void)spi_txrx(reg);
+    (void)spi_txrx(val);
+    cs_high();
+}
+
+static uint8_t mcp_read(uint8_t reg)
+{
+    cs_low();
+    (void)spi_txrx(MCP_READ);
+    (void)spi_txrx(reg);
+    uint8_t v = spi_txrx(0xFF);
+    cs_high();
+    return v;
+}
+
+static void mcp_bitmod(uint8_t reg, uint8_t mask, uint8_t data)
+{
+    cs_low();
+    (void)spi_txrx(MCP_BITMOD);
+    (void)spi_txrx(reg);
+    (void)spi_txrx(mask);
+    (void)spi_txrx(data);
+    cs_high();
+}
+
+static void mcp_reset(void)
+{
+    cs_low();
+    (void)spi_txrx(MCP_RESET);
+    cs_high();
+    HAL_Delay(10);
+}
+
+/**
+ * CNF для 8 MHz OSC (типичный модуль). Для 16 MHz — удвой BRP.
+ * Sample point ~75%.
+ */
+static bool mcp_set_bitrate(uint32_t bitrate)
+{
+    uint8_t cnf1, cnf2, cnf3;
+    uint32_t osc = MCP2515_OSC_HZ;
+    uint8_t brp_scale = (osc >= 16000000u) ? 2u : 1u;
+
+    /* Values for 8 MHz; scale BRP for 16 MHz */
+    switch (bitrate) {
+    case 1000000:
+        cnf1 = 0x00; cnf2 = 0x91; cnf3 = 0x01; break; /* BRP=0 */
+    case 500000:
+        cnf1 = 0x00; cnf2 = 0xB1; cnf3 = 0x05; break;
+    case 250000:
+        cnf1 = 0x01; cnf2 = 0xB1; cnf3 = 0x05; break;
+    case 125000:
+        cnf1 = 0x03; cnf2 = 0xB1; cnf3 = 0x05; break;
+    case 100000:
+        cnf1 = 0x04; cnf2 = 0xB1; cnf3 = 0x05; break;
+    default:
+        cnf1 = 0x00; cnf2 = 0xB1; cnf3 = 0x05; bitrate = 500000; break;
+    }
+
+    if (brp_scale > 1) {
+        uint8_t brp = (uint8_t)((cnf1 & 0x3Fu) * brp_scale + (brp_scale - 1u));
+        cnf1 = (uint8_t)((cnf1 & 0xC0u) | (brp & 0x3Fu));
+    }
+
+    mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, MCP_REQOP_CONFIG);
+    HAL_Delay(1);
+    mcp_write(MCP_CNF1, cnf1);
+    mcp_write(MCP_CNF2, cnf2);
+    mcp_write(MCP_CNF3, cnf3);
+    s_bitrate = bitrate;
+    return true;
+}
+
+static void mcp_read_rx_frame(uint8_t base)
+{
+    uint8_t buf[13];
+    cs_low();
+    (void)spi_txrx(MCP_READ);
+    (void)spi_txrx(base); /* SIDH */
+    for (int i = 0; i < 13; i++) {
+        buf[i] = spi_txrx(0xFF);
+    }
+    cs_high();
+
+    bool ext = (buf[1] & 0x08u) != 0;
+    bool rtr;
+    uint32_t id;
+    uint8_t dlc;
+
+    if (ext) {
+        id = ((uint32_t)buf[0] << 21) |
+             (((uint32_t)buf[1] & 0xE0u) << 13) |
+             (((uint32_t)buf[1] & 0x03u) << 16) |
+             ((uint32_t)buf[2] << 8) |
+             (uint32_t)buf[3];
+        rtr = (buf[4] & 0x40u) != 0;
+        dlc = buf[4] & 0x0Fu;
+        sniff_can_on_rx(id, true, rtr, dlc, &buf[5]);
+    } else {
+        id = ((uint32_t)buf[0] << 3) | ((uint32_t)buf[1] >> 5);
+        rtr = (buf[1] & 0x10u) != 0;
+        dlc = buf[4] & 0x0Fu;
+        sniff_can_on_rx(id, false, rtr, dlc, &buf[5]);
+    }
+}
+
+bool sniff_can_init(uint32_t bitrate)
+{
+    HAL_GPIO_WritePin(W25Q_CS_PORT, W25Q_CS_PIN, GPIO_PIN_SET);
+    mcp_reset();
+
+    /* After reset should be in config mode */
+    uint8_t stat = mcp_read(MCP_CANSTAT);
+    if ((stat & MCP_REQOP_MASK) != MCP_REQOP_CONFIG) {
+        /* retry once */
+        mcp_reset();
+        stat = mcp_read(MCP_CANSTAT);
+        if ((stat & MCP_REQOP_MASK) != MCP_REQOP_CONFIG) {
+            s_present = false;
+            s_enabled = false;
+            return false;
+        }
+    }
+    s_present = true;
+
+    mcp_set_bitrate(bitrate);
+
+    /* Accept all, rollover RXB0→RXB1 */
+    mcp_write(MCP_RXB0CTRL, 0x64);
+    mcp_write(0x70, 0x60); /* RXB1CTRL */
+
+    /* RX interrupts */
+    mcp_write(MCP_CANINTE, MCP_RX0IF | MCP_RX1IF);
+    mcp_write(MCP_CANINTF, 0x00);
+
+    /* Listen-only: не шлём ACK */
+    mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, MCP_REQOP_LISTEN);
+    HAL_Delay(1);
+
+    s_enabled = true;
+    return true;
+}
+
+void sniff_can_set_bitrate(uint32_t bitrate)
+{
+    if (!s_present) {
+        s_bitrate = bitrate;
+        return;
+    }
+    mcp_set_bitrate(bitrate);
+    mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, MCP_REQOP_LISTEN);
+}
+
+void sniff_can_enable(bool on)
+{
+    s_enabled = on && s_present;
+}
+
+void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
+{
+    if (!s_enabled) {
+        return;
+    }
+    uint8_t payload[3 + 1 + 8];
+    payload[0] = (uint8_t)((id >> 16) & 0xFF);
+    payload[1] = (uint8_t)((id >> 8) & 0xFF);
+    payload[2] = (uint8_t)(id & 0xFF);
+    payload[3] = dlc > 8 ? 8 : dlc;
+    uint8_t n = payload[3];
+    if (n && data) {
+        memcpy(&payload[4], data, n);
+    }
+    uint8_t flags = 0;
+    if (ext) {
+        flags |= FP_CAN_FLAG_EXT;
+    }
+    if (rtr) {
+        flags |= FP_CAN_FLAG_RTR;
+    }
+    (void)sniff_queue_push(FP_TYPE_CAN, flags, payload, (uint16_t)(4u + n));
+}
+
+void sniff_can_poll(void)
+{
+    if (!s_enabled || !s_present) {
+        return;
+    }
+    uint8_t flags = mcp_read(MCP_CANINTF);
+    if (flags & MCP_RX0IF) {
+        mcp_read_rx_frame(MCP_RXB0SIDH);
+        mcp_bitmod(MCP_CANINTF, MCP_RX0IF, 0);
+    }
+    if (flags & MCP_RX1IF) {
+        mcp_read_rx_frame(0x71); /* RXB1SIDH */
+        mcp_bitmod(MCP_CANINTF, MCP_RX1IF, 0);
+    }
+}
+
+/* Called from HAL_GPIO_EXTI_Callback on MCP INT */
+void sniff_can_on_int(void)
+{
+    sniff_can_poll();
+}

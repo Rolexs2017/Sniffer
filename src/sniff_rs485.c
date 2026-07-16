@@ -1,0 +1,67 @@
+/**
+ * @file sniff_rs485.c
+ * @brief RS485 listen-only via USART6 + DE pin held LOW.
+ */
+#include "sniff_rs485.h"
+#include "sniff_queue.h"
+#include "frame_proto.h"
+#include "sniffer_config.h"
+#include "main.h"
+
+extern UART_HandleTypeDef huart6;
+
+static bool     s_enabled = true;
+static uint8_t  s_buf[SNIFF_UART_RX_BUF];
+static uint16_t s_len;
+static uint32_t s_last_ms;
+static const uint32_t IDLE_FLUSH_MS = 5;
+
+static void de_listen(void)
+{
+    HAL_GPIO_WritePin(SNIFF_RS485_DE_PORT, SNIFF_RS485_DE_PIN, GPIO_PIN_RESET);
+}
+
+bool sniff_rs485_init(uint32_t baud)
+{
+    de_listen();
+    sniff_rs485_set_baud(baud);
+    s_len = 0;
+    s_enabled = true;
+    return true;
+}
+
+void sniff_rs485_set_baud(uint32_t baud)
+{
+    HAL_UART_Abort_IT(&huart6);
+    huart6.Init.BaudRate = baud;
+    (void)HAL_UART_Init(&huart6);
+    de_listen();
+}
+
+void sniff_rs485_enable(bool on)
+{
+    s_enabled = on;
+}
+
+void sniff_rs485_on_byte(uint8_t b)
+{
+    if (!s_enabled) {
+        return;
+    }
+    if (s_len < SNIFF_UART_RX_BUF) {
+        s_buf[s_len++] = b;
+    }
+    s_last_ms = HAL_GetTick();
+}
+
+void sniff_rs485_poll(void)
+{
+    if (s_len == 0) {
+        return;
+    }
+    if ((HAL_GetTick() - s_last_ms) < IDLE_FLUSH_MS && s_len < SNIFF_UART_RX_BUF) {
+        return;
+    }
+    (void)sniff_queue_push(FP_TYPE_RS485, 0, s_buf, s_len);
+    s_len = 0;
+}

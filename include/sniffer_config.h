@@ -1,0 +1,120 @@
+/**
+ * @file sniffer_config.h
+ * @brief WeAct BlackPill V3.1 (STM32F411CC) — пины и каналы.
+ *
+ * Важно:
+ *  - У F411 нет bxCAN → CAN через внешний MCP2515 (SPI1, CS=PB0).
+ *  - У F411 нет USART3 → RS485 на USART6 (PA12 RX); конфликт с USB D+/D−.
+ *  - W25Q128 снизу платы: SPI1 PA4/PA5/PA6/PA7.
+ */
+#ifndef SNIFFER_CONFIG_H
+#define SNIFFER_CONFIG_H
+
+#include <stdint.h>
+#include "stm32f4xx_hal.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SNIFF_CH_CAN     (1u << 0)
+#define SNIFF_CH_USART   (1u << 1)
+#define SNIFF_CH_SPI     (1u << 2)
+#define SNIFF_CH_I2C     (1u << 3)
+#define SNIFF_CH_RS485   (1u << 4)
+#define SNIFF_CH_ALL     (0x1Fu)
+
+#ifndef SNIFF_DEFAULT_CHANNELS
+/* CAN выкл. по умолчанию, пока не подключён MCP2515 */
+#define SNIFF_DEFAULT_CHANNELS  (SNIFF_CH_USART | SNIFF_CH_RS485)
+#endif
+
+#ifndef SNIFF_USART_BAUD
+#define SNIFF_USART_BAUD        115200u
+#endif
+
+#ifndef SNIFF_RS485_BAUD
+#define SNIFF_RS485_BAUD        115200u
+#endif
+
+#ifndef SNIFF_CAN_BITRATE
+#define SNIFF_CAN_BITRATE       500000u
+#endif
+
+#ifndef SNIFF_SPI_MODE
+#define SNIFF_SPI_MODE          0u
+#endif
+
+#ifndef SNIFF_I2C_MAX_BYTES
+#define SNIFF_I2C_MAX_BYTES     64u
+#endif
+
+#ifndef SNIFF_UART_RX_BUF
+#define SNIFF_UART_RX_BUF       256u
+#endif
+
+#ifndef SNIFF_SPI_RX_BUF
+#define SNIFF_SPI_RX_BUF        256u
+#endif
+
+#ifndef SNIFF_FRAME_QUEUE
+#define SNIFF_FRAME_QUEUE       32u
+#endif
+
+/* LED PC13 — active LOW на BlackPill */
+#define SNIFF_LED_PORT          GPIOC
+#define SNIFF_LED_PIN           GPIO_PIN_13
+#define SNIFF_LED_ON()          HAL_GPIO_WritePin(SNIFF_LED_PORT, SNIFF_LED_PIN, GPIO_PIN_RESET)
+#define SNIFF_LED_OFF()         HAL_GPIO_WritePin(SNIFF_LED_PORT, SNIFF_LED_PIN, GPIO_PIN_SET)
+
+/* RS485 DE/RE — LOW = listen */
+#define SNIFF_RS485_DE_PORT     GPIOB
+#define SNIFF_RS485_DE_PIN      GPIO_PIN_2
+
+/* I2C EXTI sniffer */
+#define SNIFF_I2C_SCL_PORT      GPIOB
+#define SNIFF_I2C_SCL_PIN       GPIO_PIN_6
+#define SNIFF_I2C_SDA_PORT      GPIOB
+#define SNIFF_I2C_SDA_PIN       GPIO_PIN_7
+
+/* SPI2 sniffer CS (EXTI) */
+#define SNIFF_SPI_CS_PORT       GPIOB
+#define SNIFF_SPI_CS_PIN        GPIO_PIN_12
+
+/* Onboard W25Q128 — SPI1 */
+#define W25Q_CS_PORT            GPIOA
+#define W25Q_CS_PIN             GPIO_PIN_4
+
+/* Внешний MCP2515 (опционально) — тот же SPI1, отдельный CS */
+#define MCP2515_CS_PORT         GPIOB
+#define MCP2515_CS_PIN          GPIO_PIN_0
+#define MCP2515_INT_PORT        GPIOB
+#define MCP2515_INT_PIN         GPIO_PIN_1
+/* Кварц на модуле MCP2515: 8 или 16 МГц */
+#ifndef MCP2515_OSC_HZ
+#define MCP2515_OSC_HZ          8000000u
+#endif
+
+/* ---- 2.8" ILI9341 + XPT2046 Touch (SPI3) ---- */
+#define TFT_SPI                 hspi3
+#define TFT_CS_PORT             GPIOB
+#define TFT_CS_PIN              GPIO_PIN_8
+#define TFT_DC_PORT             GPIOB
+#define TFT_DC_PIN              GPIO_PIN_9
+#define TFT_RST_PORT            GPIOB
+#define TFT_RST_PIN             GPIO_PIN_10
+#define TFT_BL_PORT             GPIOA
+#define TFT_BL_PIN              GPIO_PIN_8
+#define TOUCH_CS_PORT           GPIOA
+#define TOUCH_CS_PIN            GPIO_PIN_15
+#define TOUCH_IRQ_PORT          GPIOA
+#define TOUCH_IRQ_PIN           GPIO_PIN_1
+
+#define TFT_WIDTH               320
+#define TFT_HEIGHT              240
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SNIFFER_CONFIG_H */
