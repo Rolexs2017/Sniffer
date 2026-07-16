@@ -67,6 +67,10 @@ extern "C" {
 #define SNIFF_LED_ON()          HAL_GPIO_WritePin(SNIFF_LED_PORT, SNIFF_LED_PIN, GPIO_PIN_RESET)
 #define SNIFF_LED_OFF()         HAL_GPIO_WritePin(SNIFF_LED_PORT, SNIFF_LED_PIN, GPIO_PIN_SET)
 
+/* User KEY на BlackPill (active LOW) */
+#define SNIFF_KEY_PORT          GPIOA
+#define SNIFF_KEY_PIN           GPIO_PIN_0
+
 /* RS485 DE/RE — LOW = listen */
 #define SNIFF_RS485_DE_PORT     GPIOB
 #define SNIFF_RS485_DE_PIN      GPIO_PIN_2
@@ -112,6 +116,11 @@ extern "C" {
 
 #define TFT_WIDTH               320
 #define TFT_HEIGHT              240
+
+/* Калибровка тача */
+#define TOUCH_SWAP_XY           1
+#define TOUCH_INVERT_X          1
+#define TOUCH_INVERT_Y          1
 
 #ifdef __cplusplus
 }

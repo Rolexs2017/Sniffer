@@ -8,6 +8,7 @@
 #include "host_link.h"
 #include "w25q128.h"
 #include "ui.h"
+#include "usb_msc.h"
 
 SPI_HandleTypeDef  hspi1;
 SPI_HandleTypeDef  hspi2;
@@ -38,7 +39,9 @@ int main(void)
     MX_SPI2_Init();
 
     (void)w25q_init();
+    /* Отложить опрос тача, пока UI полностью отрисован */
     (void)ui_init();
+    HAL_Delay(100);
 
     host_link_init();
     sniff_app_init();
@@ -46,6 +49,7 @@ int main(void)
     while (1) {
         host_link_poll();
         sniff_app_poll();
+        usb_msc_poll();
         ui_poll();
     }
 }
@@ -107,6 +111,12 @@ static void MX_GPIO_Init(void)
     gpio.Speed = GPIO_SPEED_FREQ_LOW;
     HAL_GPIO_Init(SNIFF_LED_PORT, &gpio);
     SNIFF_LED_OFF();
+
+    /* User KEY PA0 — active low */
+    gpio.Pin = SNIFF_KEY_PIN;
+    gpio.Mode = GPIO_MODE_INPUT;
+    gpio.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(SNIFF_KEY_PORT, &gpio);
 
     /* RS485 DE PB2 — listen */
     gpio.Pin = SNIFF_RS485_DE_PIN;
@@ -272,7 +282,7 @@ static void MX_SPI3_Init(void)
     hspi3.Init.CLKPolarity = SPI_POLARITY_LOW;
     hspi3.Init.CLKPhase = SPI_PHASE_1EDGE;
     hspi3.Init.NSS = SPI_NSS_SOFT;
-    hspi3.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_4; /* ~12 MHz @ 48 MHz APB1 */
+    hspi3.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_8; /* ~6 MHz @ APB1 48 MHz */
     hspi3.Init.FirstBit = SPI_FIRSTBIT_MSB;
     hspi3.Init.TIMode = SPI_TIMODE_DISABLE;
     hspi3.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;

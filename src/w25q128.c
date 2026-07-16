@@ -119,6 +119,27 @@ bool w25q_page_program(uint32_t addr, const uint8_t *buf, size_t len)
     return true;
 }
 
+bool w25q_write(uint32_t addr, const uint8_t *buf, size_t len)
+{
+    if (!buf || len == 0 || addr + len > W25Q_FLASH_SIZE) {
+        return false;
+    }
+    while (len > 0) {
+        uint32_t page_off = addr % W25Q_PAGE_SIZE;
+        size_t chunk = W25Q_PAGE_SIZE - page_off;
+        if (chunk > len) {
+            chunk = len;
+        }
+        if (!w25q_page_program(addr, buf, chunk)) {
+            return false;
+        }
+        addr += (uint32_t)chunk;
+        buf += chunk;
+        len -= chunk;
+    }
+    return true;
+}
+
 bool w25q_sector_erase(uint32_t addr)
 {
     addr &= ~(W25Q_SECTOR_SIZE - 1u);

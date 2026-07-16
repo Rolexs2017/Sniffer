@@ -24,6 +24,10 @@ void sniff_app_usb_tx(const uint8_t *data, uint16_t len);
 uint8_t sniff_app_channels(void);
 void sniff_app_uart_restart(void);
 
+/* USB MSC занимает PA11/PA12 — пауза RS485 */
+void sniff_app_pause_rs485(void);
+void sniff_app_resume_rs485(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -21,6 +21,7 @@ bool     w25q_init(void);
 uint32_t w25q_jedec_id(void); /* 0xEF4018 typical for W25Q128 */
 bool     w25q_read(uint32_t addr, uint8_t *buf, size_t len);
 bool     w25q_page_program(uint32_t addr, const uint8_t *buf, size_t len);
+bool     w25q_write(uint32_t addr, const uint8_t *buf, size_t len); /* page-aligned chunks */
 bool     w25q_sector_erase(uint32_t addr);
 bool     w25q_is_present(void);
 

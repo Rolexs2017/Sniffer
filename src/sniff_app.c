@@ -24,6 +24,7 @@ static uint8_t s_channels = SNIFF_DEFAULT_CHANNELS;
 static uint32_t s_usart_baud = SNIFF_USART_BAUD;
 static uint32_t s_rs485_baud = SNIFF_RS485_BAUD;
 static uint32_t s_can_bitrate = SNIFF_CAN_BITRATE;
+static uint8_t s_rs485_paused;
 
 static uint8_t s_u2;
 static uint8_t s_u6;
@@ -56,7 +57,9 @@ static void apply_channels(void)
 static void uart_start_it(void)
 {
     (void)HAL_UART_Receive_IT(&huart2, &s_u2, 1);
-    (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
+    if (!s_rs485_paused) {
+        (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
+    }
 }
 
 static void on_cmd(uint8_t cmd, const uint8_t *payload, uint16_t len)
@@ -187,7 +190,7 @@ void sniff_app_poll(void)
     if (s_channels & SNIFF_CH_USART) {
         sniff_usart_poll();
     }
-    if (s_channels & SNIFF_CH_RS485) {
+    if (!s_rs485_paused && (s_channels & SNIFF_CH_RS485)) {
         sniff_rs485_poll();
     }
     if (s_channels & SNIFF_CH_SPI) {
@@ -203,7 +206,24 @@ void sniff_app_poll(void)
     fp_frame_t f;
     while (sniff_queue_pop(&f)) {
         (void)fp_send(usb_tx_wrap, f.type, f.flags, f.payload, f.len);
-        HAL_GPIO_TogglePin(SNIFF_LED_PORT, SNIFF_LED_PIN);
+    }
+}
+
+void sniff_app_pause_rs485(void)
+{
+    s_rs485_paused = 1;
+    sniff_rs485_enable(false);
+    (void)HAL_UART_AbortReceive_IT(&huart6);
+}
+
+void sniff_app_resume_rs485(void)
+{
+    s_rs485_paused = 0;
+    if (s_channels & SNIFF_CH_RS485) {
+        sniff_rs485_set_baud(s_rs485_baud);
+        (void)sniff_rs485_init(s_rs485_baud);
+        sniff_rs485_enable(true);
+        (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
     }
 }
 
@@ -231,8 +251,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
         sniff_usart_on_byte(s_u2);
         (void)HAL_UART_Receive_IT(&huart2, &s_u2, 1);
     } else if (huart->Instance == USART6) {
-        sniff_rs485_on_byte(s_u6);
-        (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
+        if (!s_rs485_paused) {
+            sniff_rs485_on_byte(s_u6);
+            (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
+        }
     }
 }
 

@@ -3,6 +3,7 @@
  */
 #include "main.h"
 #include "sniffer_config.h"
+#include "tusb.h"
 
 extern SPI_HandleTypeDef  hspi2;
 extern UART_HandleTypeDef huart1;
@@ -90,4 +91,9 @@ void EXTI9_5_IRQHandler(void)
 void EXTI15_10_IRQHandler(void)
 {
     HAL_GPIO_EXTI_IRQHandler(SNIFF_SPI_CS_PIN);
+}
+
+void OTG_FS_IRQHandler(void)
+{
+    tud_int_handler(0);
 }

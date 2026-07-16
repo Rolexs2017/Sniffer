@@ -95,12 +95,16 @@ void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi)
     } else if (hspi->Instance == SPI3) {
         __HAL_RCC_SPI3_CLK_ENABLE();
         __HAL_RCC_GPIOB_CLK_ENABLE();
-        /* PB3 SCK, PB4 MISO, PB5 MOSI — AF6 */
-        gpio.Pin = GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_5;
+        /* SCK/MOSI — без pull (pull-up давал полосы на ILI9341) */
+        gpio.Pin = GPIO_PIN_3 | GPIO_PIN_5;
         gpio.Mode = GPIO_MODE_AF_PP;
         gpio.Pull = GPIO_NOPULL;
         gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
         gpio.Alternate = GPIO_AF6_SPI3;
+        HAL_GPIO_Init(GPIOB, &gpio);
+        /* MISO — pull-up для тача */
+        gpio.Pin = GPIO_PIN_4;
+        gpio.Pull = GPIO_PULLUP;
         HAL_GPIO_Init(GPIOB, &gpio);
     }
 }

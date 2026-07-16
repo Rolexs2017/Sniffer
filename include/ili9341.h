@@ -31,6 +31,8 @@ void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color);
 void ili9341_draw_char(uint16_t x, uint16_t y, char c, uint16_t fg, uint16_t bg, uint8_t scale);
 void ili9341_draw_str(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale);
 void ili9341_draw_str_len(uint16_t x, uint16_t y, const char *s, uint16_t n, uint16_t fg, uint16_t bg, uint8_t scale);
+uint16_t ili9341_str_width(const char *s, uint8_t scale);
+void ili9341_recover(void); /* SleepOut + DisplayOn + CS idle */
 
 #ifdef __cplusplus
 }
