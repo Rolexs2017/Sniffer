@@ -68,7 +68,7 @@ static void ring_push(uint8_t addr, uint8_t flags, const uint8_t *data, uint8_t 
 
 static void emit_frame(void)
 {
-    if (s_len == 0 && !(s_flags & FP_I2C_FLAG_ERR)) {
+    if (s_len == 0) {
         return;
     }
     uint8_t flags = s_flags;

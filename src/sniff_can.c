@@ -11,6 +11,8 @@
 
 extern SPI_HandleTypeDef hspi1;
 
+static void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data);
+
 /* MCP2515 instructions / regs */
 #define MCP_RESET       0xC0
 #define MCP_READ        0x03
@@ -227,16 +229,6 @@ void sniff_can_set_bitrate(uint32_t bitrate)
     mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, MCP_REQOP_LISTEN);
 }
 
-uint32_t sniff_can_get_bitrate(void)
-{
-    return s_bitrate;
-}
-
-bool sniff_can_is_present(void)
-{
-    return s_present;
-}
-
 void sniff_can_set_frame_hook(sniff_can_frame_fn fn)
 {
     s_frame_hook = fn;
@@ -282,7 +274,7 @@ static void drain_hooks(void)
     }
 }
 
-void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
+static void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
 {
     if (!s_enabled) {
         return;

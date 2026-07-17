@@ -5,7 +5,6 @@
 #include "ili9341.h"
 #include "sniffer_config.h"
 #include "main.h"
-#include <string.h>
 
 extern SPI_HandleTypeDef hspi3;
 
@@ -160,6 +159,8 @@ static const uint8_t *glyph_for(uint32_t cp)
     }
     return font5x7['?' - 32];
 }
+
+static void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color);
 
 static void draw_glyph(uint16_t x, uint16_t y, uint32_t cp, uint16_t fg, uint16_t bg, uint8_t scale)
 {
@@ -327,20 +328,6 @@ bool ili9341_init(void)
     return true;
 }
 
-void ili9341_recover(void)
-{
-    HAL_GPIO_WritePin(TOUCH_CS_PORT, TOUCH_CS_PIN, GPIO_PIN_SET);
-    HAL_GPIO_WritePin(TFT_CS_PORT, TFT_CS_PIN, GPIO_PIN_SET);
-    HAL_GPIO_WritePin(TFT_BL_PORT, TFT_BL_PIN, GPIO_PIN_SET);
-
-    write_cmd(0x11);
-    end_txn();
-    HAL_Delay(120);
-    write_cmd(0x29);
-    end_txn();
-    HAL_Delay(20);
-}
-
 void ili9341_fill(uint16_t color)
 {
     ili9341_fill_rect(0, 0, TFT_WIDTH, TFT_HEIGHT, color);
@@ -376,7 +363,7 @@ void ili9341_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t 
     end_txn();
 }
 
-void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color)
+static void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color)
 {
     if (x >= TFT_WIDTH || y >= TFT_HEIGHT) {
         return;
@@ -384,11 +371,6 @@ void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color)
     set_window(x, y, x, y);
     write_data16(color);
     end_txn();
-}
-
-void ili9341_draw_char(uint16_t x, uint16_t y, char c, uint16_t fg, uint16_t bg, uint8_t scale)
-{
-    draw_glyph(x, y, (uint32_t)(uint8_t)c, fg, bg, scale);
 }
 
 uint16_t ili9341_str_width(const char *s, uint8_t scale)
@@ -430,16 +412,4 @@ void ili9341_draw_str(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16
         draw_glyph(cx, y, cp, fg, bg, scale);
         cx = (uint16_t)(cx + adv);
     }
-}
-
-void ili9341_draw_str_len(uint16_t x, uint16_t y, const char *s, uint16_t n,
-                          uint16_t fg, uint16_t bg, uint8_t scale)
-{
-    char tmp[64];
-    if (n >= sizeof(tmp)) {
-        n = sizeof(tmp) - 1;
-    }
-    memcpy(tmp, s, n);
-    tmp[n] = 0;
-    ili9341_draw_str(x, y, tmp, fg, bg, scale);
 }

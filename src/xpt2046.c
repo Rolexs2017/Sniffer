@@ -154,11 +154,6 @@ void xpt2046_enable(bool on)
     pins_to_spi();
 }
 
-bool xpt2046_bus_ok(void)
-{
-    return 1;
-}
-
 bool xpt2046_init(void)
 {
     tft_cs_hi();
@@ -170,25 +165,6 @@ bool xpt2046_init(void)
     (void)read_adc(0xD0);
     pins_to_spi();
     return true;
-}
-
-bool xpt2046_probe(void)
-{
-    s_enabled = 1;
-    (void)read_adc(0xD0);
-    pins_to_spi();
-    return true;
-}
-
-bool xpt2046_touched(void)
-{
-    if (!s_enabled) {
-        return false;
-    }
-    if (HAL_GPIO_ReadPin(TOUCH_IRQ_PORT, TOUCH_IRQ_PIN) == GPIO_PIN_RESET) {
-        return true;
-    }
-    return read_z() >= TOUCH_Z_THRESHOLD;
 }
 
 static uint16_t map_u16(uint16_t v, uint16_t in_min, uint16_t in_max, uint16_t out_max)
@@ -205,7 +181,7 @@ static uint16_t map_u16(uint16_t v, uint16_t in_min, uint16_t in_max, uint16_t o
     return (uint16_t)(((uint32_t)(v - in_min) * out_max) / (uint32_t)(in_max - in_min));
 }
 
-void xpt2046_sample_raw(uint16_t *x, uint16_t *y, uint16_t *z)
+static void xpt2046_sample_raw(uint16_t *x, uint16_t *y, uint16_t *z)
 {
     uint32_t sx = 0, sy = 0;
     for (int i = 0; i < 3; i++) {
@@ -273,9 +249,4 @@ bool xpt2046_read(uint16_t *x, uint16_t *y)
     *x = sx_scr;
     *y = sy_scr;
     return true;
-}
-
-uint16_t xpt2046_raw_z(void)
-{
-    return s_last_z;
 }

@@ -74,7 +74,7 @@ void sniff_spi_on_cs(bool active)
     }
 }
 
-void sniff_spi_on_byte(uint8_t b)
+static void sniff_spi_on_byte(uint8_t b)
 {
     if (!s_enabled || !s_in_frame) {
         return;

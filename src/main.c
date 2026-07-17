@@ -47,7 +47,6 @@ int main(void)
     sniff_app_init();
 
     while (1) {
-        host_link_poll();
         sniff_app_poll();
         usb_msc_poll();
         ui_poll();

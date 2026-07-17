@@ -18,7 +18,7 @@ void sniff_app_poll(void);
 /* CDC RX bytes from USB */
 void sniff_app_on_usb_rx(const uint8_t *data, uint32_t len);
 
-/* Weak hook — реализуй отправку в USB CDC */
+/* Host TX (USART1) */
 void sniff_app_usb_tx(const uint8_t *data, uint16_t len);
 
 uint8_t sniff_app_channels(void);

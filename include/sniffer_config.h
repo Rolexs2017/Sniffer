@@ -22,7 +22,6 @@ extern "C" {
 #define SNIFF_CH_SPI     (1u << 2)
 #define SNIFF_CH_I2C     (1u << 3)
 #define SNIFF_CH_RS485   (1u << 4)
-#define SNIFF_CH_ALL     (0x1Fu)
 
 #ifndef SNIFF_DEFAULT_CHANNELS
 /* CAN выкл. по умолчанию, пока не подключён MCP2515 */

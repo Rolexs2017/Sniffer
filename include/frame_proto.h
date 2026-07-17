@@ -51,7 +51,6 @@ extern "C" {
 /* I2C flags */
 #define FP_I2C_FLAG_READ    (1u << 0)
 #define FP_I2C_FLAG_NACK    (1u << 1)
-#define FP_I2C_FLAG_ERR     (1u << 2)
 
 typedef struct {
     uint8_t  type;
@@ -63,8 +62,6 @@ typedef struct {
 typedef void (*fp_tx_fn)(const uint8_t *data, uint16_t len);
 typedef void (*fp_cmd_fn)(uint8_t cmd, const uint8_t *payload, uint16_t len);
 
-uint8_t  fp_crc8(const uint8_t *data, size_t len);
-bool     fp_encode(const fp_frame_t *frame, uint8_t *out, size_t out_cap, size_t *out_len);
 void     fp_parser_init(fp_cmd_fn on_cmd);
 void     fp_parser_feed(const uint8_t *data, size_t len);
 bool     fp_send(fp_tx_fn tx, uint8_t type, uint8_t flags, const uint8_t *payload, uint16_t len);

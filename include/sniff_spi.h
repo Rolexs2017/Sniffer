@@ -17,7 +17,6 @@ void sniff_spi_poll(void);
 
 /* Call from EXTI CS falling/rising and SPI RX IRQ */
 void sniff_spi_on_cs(bool active);
-void sniff_spi_on_byte(uint8_t b);
 
 #ifdef __cplusplus
 }
