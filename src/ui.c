@@ -527,6 +527,42 @@ static void draw_sniff_run_bar(uint8_t paused)
     draw_button(&s_run_clear, COLOR_DKGRAY, COLOR_WHITE);
 }
 
+/* Относительные метки времени в файле лога (от Старт сессии) */
+static uint32_t s_flog_t0;
+static uint32_t s_flog_last;
+static uint8_t  s_flog_has_prev;
+
+static void flog_begin_session(const char *proto, const char *params)
+{
+    char hdr[192];
+    s_flog_t0 = HAL_GetTick();
+    s_flog_last = s_flog_t0;
+    s_flog_has_prev = 0;
+    if (params && params[0]) {
+        snprintf(hdr, sizeof(hdr),
+                 "# SESSION %s %s; time=ms from start (+t Δt)\r\n",
+                 proto, params);
+    } else {
+        snprintf(hdr, sizeof(hdr),
+                 "# SESSION %s; time=ms from start (+t Δt)\r\n",
+                 proto);
+    }
+    (void)storage_log_write(hdr, (uint16_t)strlen(hdr));
+}
+
+static void flog_write_line(const char *body)
+{
+    char line[400];
+    uint32_t now = HAL_GetTick();
+    uint32_t rel = now - s_flog_t0;
+    uint32_t dlt = s_flog_has_prev ? (now - s_flog_last) : 0u;
+    s_flog_last = now;
+    s_flog_has_prev = 1;
+    snprintf(line, sizeof(line), "[+%lu Δ%lu] %s",
+             (unsigned long)rel, (unsigned long)dlt, body ? body : "");
+    (void)storage_log_write(line, (uint16_t)strlen(line));
+}
+
 static void mb_log_clear(void) { sniff_ui_log_clear(&s_mb_log, &s_mb_frame_count); }
 static void mb_log_push(const char *line) { sniff_ui_log_push(&s_mb_log, line); }
 static void mb_log_draw(void)
@@ -618,7 +654,7 @@ static void on_mb_rs485_frame(const uint8_t *data, uint16_t len)
                  info.crc_ok ? "OK" : "FAIL",
                  data[len - 2u],
                  data[len - 1u]);
-        (void)storage_log_write(file_line, (uint16_t)strlen(file_line));
+        flog_write_line(file_line);
     }
 }
 
@@ -651,6 +687,12 @@ static void mb_sniff_start(void)
     if (!storage_log_begin("MBLOG.TXT")) {
         set_status("ошибка файла лога");
         return;
+    }
+    update_mb_labels();
+    {
+        char p[48];
+        snprintf(p, sizeof(p), "%s %s", s_mb_baud_lbl, s_mb_fmt_lbl);
+        flog_begin_session("Modbus", p);
     }
     sniff_queue_clear_stats();
     sniff_app_set_channels(SNIFF_CH_RS485);
@@ -777,7 +819,7 @@ static void on_ua_frame(const uint8_t *data, uint16_t len)
 
     snprintf(file_line, sizeof(file_line),
              "RX ( datd - %s)\r\n", data_hex);
-    (void)storage_log_write(file_line, (uint16_t)strlen(file_line));
+    flog_write_line(file_line);
 }
 
 static void ua_sniff_stop(void)
@@ -808,6 +850,12 @@ static void ua_sniff_start(void)
     if (!storage_log_begin("UARTLOG.TXT")) {
         set_status("ошибка файла лога");
         return;
+    }
+    update_ua_labels();
+    {
+        char p[48];
+        snprintf(p, sizeof(p), "%s %s", s_ua_baud_lbl, s_ua_fmt_lbl);
+        flog_begin_session("UART", p);
     }
     sniff_queue_clear_stats();
     sniff_app_set_channels(SNIFF_CH_USART);
@@ -947,7 +995,7 @@ static void on_i2_frame(uint8_t addr, bool is_read, const uint8_t *data, uint16_
     snprintf(file_line, sizeof(file_line),
              "S %s P ( adr - %s, cmd - %c, %s, scl - %ukHz, datd - %s)\r\n",
              tag, adr_s, is_read ? 'R' : 'W', ack, (unsigned)scl_khz, data_hex);
-    (void)storage_log_write(file_line, (uint16_t)strlen(file_line));
+    flog_write_line(file_line);
 }
 
 static void i2_sniff_stop(void)
@@ -973,6 +1021,12 @@ static void i2_sniff_start(void)
     if (!storage_log_begin("I2CLOG.TXT")) {
         set_status("ошибка файла лога");
         return;
+    }
+    update_i2_labels();
+    {
+        char p[40];
+        snprintf(p, sizeof(p), "filt=%s adr=%s", s_i2_filt_lbl, s_i2_adr_lbl);
+        flog_begin_session("I2C", p);
     }
     sniff_queue_clear_stats();
     sniff_i2c_pins_to_exti();
@@ -1115,7 +1169,7 @@ static void on_can_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
              "RX ( id - 0x%lX, ext - %u, rtr - %u, datd - %s)\r\n",
              (unsigned long)id, ext ? 1u : 0u, rtr ? 1u : 0u,
              rtr ? "" : data_hex);
-    (void)storage_log_write(file_line, (uint16_t)strlen(file_line));
+    flog_write_line(file_line);
 }
 
 static void can_sniff_stop(void)
@@ -1146,6 +1200,12 @@ static void can_sniff_start(void)
     if (!storage_log_begin("CANLOG.TXT")) {
         set_status("ошибка файла лога");
         return;
+    }
+    update_can_labels();
+    {
+        char p[40];
+        snprintf(p, sizeof(p), "%s filt=%s", s_can_rate_lbl, s_can_filt_lbl);
+        flog_begin_session("CAN", p);
     }
     sniff_queue_clear_stats();
     sniff_app_set_channels(SNIFF_CH_CAN);
@@ -1293,7 +1353,7 @@ static void on_obd_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
                 snprintf(file_line, sizeof(file_line),
                          "ISOTP ( id - 0x%lX, pci - %02X, n - %u)\r\n",
                          (unsigned long)id, data[0], (unsigned)n);
-                (void)storage_log_write(file_line, (uint16_t)strlen(file_line));
+                flog_write_line(file_line);
             }
         }
         return;
@@ -1373,7 +1433,7 @@ static void on_obd_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
                  tag, (unsigned long)id, pdu.svc, data_hex,
                  pdu.multi ? " MF" : "");
     }
-    (void)storage_log_write(file_line, (uint16_t)strlen(file_line));
+    flog_write_line(file_line);
 }
 
 static void obd_sniff_stop(void)
@@ -1404,6 +1464,12 @@ static void obd_sniff_start(void)
     if (!storage_log_begin("OBDLOG.TXT")) {
         set_status("ошибка файла лога");
         return;
+    }
+    update_obd_labels();
+    {
+        char p[40];
+        snprintf(p, sizeof(p), "%s filt=%s", s_obd_rate_lbl, s_obd_filt_lbl);
+        flog_begin_session("OBD/UDS", p);
     }
     sniff_queue_clear_stats();
     obd_isotp_reset(&s_obd_isotp);
