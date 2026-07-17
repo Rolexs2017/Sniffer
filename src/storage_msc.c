@@ -4,6 +4,7 @@
  */
 #include "storage_msc.h"
 #include "w25q128.h"
+#include "watchdog.h"
 #include <string.h>
 
 static uint8_t s_sector_buf[W25Q_SECTOR_SIZE];
@@ -132,6 +133,9 @@ static bool write_zero_sectors(uint32_t lba, uint32_t count)
     for (uint32_t i = 0; i < count; i++) {
         if (!storage_msc_write(lba + i, z, 1)) {
             return false;
+        }
+        if ((i & 7u) == 0u) {
+            watchdog_kick();
         }
     }
     return true;
@@ -275,6 +279,9 @@ static bool write_fat16_volume(uint32_t boot_lba, uint32_t vol_sectors)
         if (!storage_msc_write(fat1 + s, fat, 1) ||
             !storage_msc_write(fat2 + s, fat, 1)) {
             return false;
+        }
+        if ((s & 3u) == 0u) {
+            watchdog_kick();
         }
     }
 

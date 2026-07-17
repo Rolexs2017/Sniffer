@@ -32,6 +32,7 @@ static uint16_t s_len;
 static uint8_t  s_flags;
 static bool     s_busy;
 static sniff_i2c_frame_fn s_frame_hook;
+static volatile uint32_t s_last_edge_ms;
 
 static uint32_t s_start_cyc;
 static uint16_t s_scl_edges;
@@ -154,6 +155,7 @@ void sniff_i2c_on_sda_edge(bool sda_now, bool scl_high)
     if (!s_enabled || !scl_high) {
         return;
     }
+    s_last_edge_ms = HAL_GetTick();
     /* START: SDA ↓ while SCL high */
     if (!sda_now) {
         dwt_init_once();
@@ -180,6 +182,7 @@ void sniff_i2c_on_scl_rise(void)
     if (!s_enabled || !s_busy) {
         return;
     }
+    s_last_edge_ms = HAL_GetTick();
     if (s_scl_edges < 0xFFFEu) {
         s_scl_edges++;
     }
@@ -234,6 +237,17 @@ void sniff_i2c_on_scl_rise(void)
 
 void sniff_i2c_poll(void)
 {
+    /* Обрыв транзакции без STOP — сброс парсера */
+    if (s_busy) {
+        uint32_t now = HAL_GetTick();
+        if ((now - s_last_edge_ms) > 100u) {
+            s_st = I2C_IDLE;
+            s_busy = false;
+            s_len = 0;
+            s_bit = 0;
+        }
+    }
+
     while (s_ring_n > 0) {
         i2c_ring_t f = s_ring[s_ring_r];
         s_ring_r = (uint8_t)((s_ring_r + 1u) % I2C_RING_N);

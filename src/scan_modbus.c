@@ -46,7 +46,12 @@ static bool probe_addr(uint8_t addr, uint16_t timeout_ms)
         return false;
     }
     /* дождаться конца передачи */
+    uint32_t tc0 = HAL_GetTick();
     while (__HAL_UART_GET_FLAG(&huart6, UART_FLAG_TC) == RESET) {
+        if ((HAL_GetTick() - tc0) > 50u) {
+            de_tx(false);
+            return false;
+        }
     }
     de_tx(false);
 

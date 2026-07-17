@@ -4,6 +4,7 @@
 #include "w25q128.h"
 #include "sniffer_config.h"
 #include "main.h"
+#include "watchdog.h"
 
 extern SPI_HandleTypeDef hspi1;
 
@@ -33,15 +34,37 @@ static void write_enable(void)
     cs_high();
 }
 
-static void wait_busy(void)
+static void w25q_soft_reset(void)
 {
+    cs_high();
+    HAL_GPIO_WritePin(MCP2515_CS_PORT, MCP2515_CS_PIN, GPIO_PIN_SET);
+    cs_low();
+    (void)xfer(0x66); /* Enable Reset */
+    cs_high();
+    cs_low();
+    (void)xfer(0x99); /* Reset */
+    cs_high();
+    HAL_Delay(1);
+}
+
+static bool wait_busy(uint32_t timeout_ms)
+{
+    uint32_t t0 = HAL_GetTick();
     for (;;) {
         cs_low();
         (void)xfer(0x05);
         uint8_t sr = xfer(0xFF);
         cs_high();
         if ((sr & 0x01u) == 0) {
-            break;
+            return true;
+        }
+        if ((HAL_GetTick() - t0) > timeout_ms) {
+            s_ok = false;
+            w25q_soft_reset();
+            return false;
+        }
+        if (((HAL_GetTick() - t0) & 0x3Fu) == 0u) {
+            watchdog_kick();
         }
     }
 }
@@ -117,7 +140,9 @@ static bool w25q_page_program(uint32_t addr, const uint8_t *buf, size_t len)
         (void)xfer(buf[i]);
     }
     cs_high();
-    wait_busy();
+    if (!wait_busy(200u)) {
+        return false;
+    }
     return true;
 }
 
@@ -133,11 +158,13 @@ bool w25q_write(uint32_t addr, const uint8_t *buf, size_t len)
             chunk = len;
         }
         if (!w25q_page_program(addr, buf, chunk)) {
+            (void)w25q_init();
             return false;
         }
         addr += (uint32_t)chunk;
         buf += chunk;
         len -= chunk;
+        watchdog_kick();
     }
     return true;
 }
@@ -152,6 +179,9 @@ bool w25q_sector_erase(uint32_t addr)
     (void)xfer((uint8_t)(addr >> 8));
     (void)xfer((uint8_t)addr);
     cs_high();
-    wait_busy();
+    if (!wait_busy(2000u)) {
+        (void)w25q_init();
+        return false;
+    }
     return true;
 }

@@ -28,6 +28,7 @@ static void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const 
 #define MCP_CNF3        0x28
 #define MCP_CANINTE     0x2B
 #define MCP_CANINTF     0x2C
+#define MCP_EFLG        0x2D
 #define MCP_RXB0CTRL    0x60
 #define MCP_RXB0SIDH    0x61
 
@@ -36,11 +37,16 @@ static void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const 
 #define MCP_REQOP_LISTEN 0x60
 #define MCP_RX0IF       0x01
 #define MCP_RX1IF       0x02
+#define MCP_EFLG_RX0OVR 0x40
+#define MCP_EFLG_RX1OVR 0x80
 
 static bool s_enabled = true;
 static bool s_present;
 static uint32_t s_bitrate = SNIFF_CAN_BITRATE;
 static sniff_can_frame_fn s_frame_hook;
+static volatile uint8_t s_int_pending;
+static uint32_t s_next_recover_ms;
+static uint8_t s_fail_streak;
 
 #define CAN_RING_N  16u
 typedef struct {
@@ -199,6 +205,7 @@ bool sniff_can_init(uint32_t bitrate)
         }
     }
     s_present = true;
+    s_fail_streak = 0;
     s_ring_w = s_ring_r = s_ring_n = 0;
 
     mcp_set_bitrate(bitrate);
@@ -319,12 +326,66 @@ static void poll_hw(void)
 
 void sniff_can_poll(void)
 {
+    uint32_t now = HAL_GetTick();
+
+    if (s_int_pending) {
+        s_int_pending = 0;
+    }
     poll_hw();
     drain_hooks();
+
+    /* Здоровье MCP: режим / overflow / «мертвый» SPI */
+    if (!s_enabled && s_present) {
+        return;
+    }
+
+    if (!s_present) {
+        if (now >= s_next_recover_ms) {
+            uint32_t backoff = 250u << (s_fail_streak > 4u ? 4u : s_fail_streak);
+            if (backoff > 5000u) {
+                backoff = 5000u;
+            }
+            s_next_recover_ms = now + backoff;
+            if (sniff_can_init(s_bitrate)) {
+                s_fail_streak = 0;
+            } else if (s_fail_streak < 8u) {
+                s_fail_streak++;
+            }
+        }
+        return;
+    }
+
+    uint8_t eflg = mcp_read(MCP_EFLG);
+    uint8_t stat = mcp_read(MCP_CANSTAT);
+    uint8_t mode = (uint8_t)(stat & MCP_REQOP_MASK);
+
+    if (eflg == 0xFFu && stat == 0xFFu) {
+        s_present = false;
+        s_enabled = false;
+        s_next_recover_ms = now + 250u;
+        return;
+    }
+
+    if (eflg & (MCP_EFLG_RX0OVR | MCP_EFLG_RX1OVR)) {
+        mcp_bitmod(MCP_EFLG, (uint8_t)(MCP_EFLG_RX0OVR | MCP_EFLG_RX1OVR), 0);
+        mcp_write(MCP_CANINTF, 0x00);
+    }
+
+    /* Ушли из listen-only (сброс/глюк) — переинициализация */
+    if (mode != MCP_REQOP_LISTEN && now >= s_next_recover_ms) {
+        s_next_recover_ms = now + 500u;
+        if (!sniff_can_init(s_bitrate)) {
+            if (s_fail_streak < 8u) {
+                s_fail_streak++;
+            }
+        } else {
+            s_fail_streak = 0;
+        }
+    }
 }
 
-/* Called from HAL_GPIO_EXTI_Callback on MCP INT — без UI-hook (flash unsafe) */
+/* EXTI: только флаг — SPI в poll (без гонки с W25Q) */
 void sniff_can_on_int(void)
 {
-    poll_hw();
+    s_int_pending = 1;
 }

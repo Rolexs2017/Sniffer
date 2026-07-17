@@ -8,6 +8,7 @@
 #include "w25q128.h"
 #include "ui.h"
 #include "usb_msc.h"
+#include "watchdog.h"
 
 SPI_HandleTypeDef  hspi1;
 SPI_HandleTypeDef  hspi3;
@@ -37,11 +38,13 @@ int main(void)
     HAL_Delay(100);
 
     sniff_app_init();
+    watchdog_init();
 
     while (1) {
         sniff_app_poll();
         usb_msc_poll();
         ui_poll();
+        watchdog_kick();
     }
 }
 
@@ -54,8 +57,9 @@ void SystemClock_Config(void)
     /* TinyUSB BlackPill: SCALE2 + 84 MHz — стабильный USB 48 МГц */
     __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE2);
 
-    osc.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+    osc.OscillatorType = RCC_OSCILLATORTYPE_HSE | RCC_OSCILLATORTYPE_LSI;
     osc.HSEState = RCC_HSE_ON;
+    osc.LSIState = RCC_LSI_ON;
     osc.PLL.PLLState = RCC_PLL_ON;
     osc.PLL.PLLSource = RCC_PLLSOURCE_HSE;
 
