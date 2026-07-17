@@ -8,7 +8,6 @@
 #include "sniff_can.h"
 #include "sniff_usart.h"
 #include "sniff_rs485.h"
-#include "sniff_spi.h"
 #include "sniff_i2c.h"
 #include "scan_i2c.h"
 #include "scan_modbus.h"
@@ -51,7 +50,6 @@ static void apply_channels(void)
 {
     sniff_can_enable((s_channels & SNIFF_CH_CAN) != 0);
     sniff_usart_enable((s_channels & SNIFF_CH_USART) != 0);
-    sniff_spi_enable((s_channels & SNIFF_CH_SPI) != 0);
     sniff_i2c_enable((s_channels & SNIFF_CH_I2C) != 0);
     sniff_rs485_enable((s_channels & SNIFF_CH_RS485) != 0);
 }
@@ -178,9 +176,6 @@ void sniff_app_init(void)
         sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
         (void)sniff_rs485_init(s_rs485_baud);
     }
-    if (s_channels & SNIFF_CH_SPI) {
-        (void)sniff_spi_init(SNIFF_SPI_MODE);
-    }
     if (s_channels & SNIFF_CH_I2C) {
         (void)sniff_i2c_init();
     }
@@ -196,9 +191,6 @@ void sniff_app_poll(void)
     }
     if (!s_rs485_paused && (s_channels & SNIFF_CH_RS485)) {
         sniff_rs485_poll();
-    }
-    if (s_channels & SNIFF_CH_SPI) {
-        sniff_spi_poll();
     }
     if (s_channels & SNIFF_CH_I2C) {
         sniff_i2c_poll();
@@ -313,9 +305,6 @@ void sniff_app_set_channels(uint8_t channels)
         sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
         (void)sniff_rs485_init(s_rs485_baud);
     }
-    if ((s_channels & SNIFF_CH_SPI) != 0) {
-        (void)sniff_spi_init(SNIFF_SPI_MODE);
-    }
     if ((s_channels & SNIFF_CH_I2C) != 0) {
         (void)sniff_i2c_init();
     }
@@ -354,9 +343,6 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
         bool sda = HAL_GPIO_ReadPin(SNIFF_I2C_SDA_PORT, SNIFF_I2C_SDA_PIN) == GPIO_PIN_SET;
         bool scl = HAL_GPIO_ReadPin(SNIFF_I2C_SCL_PORT, SNIFF_I2C_SCL_PIN) == GPIO_PIN_SET;
         sniff_i2c_on_sda_edge(sda, scl);
-    } else if (GPIO_Pin == SNIFF_SPI_CS_PIN) {
-        bool active = HAL_GPIO_ReadPin(SNIFF_SPI_CS_PORT, SNIFF_SPI_CS_PIN) == GPIO_PIN_RESET;
-        sniff_spi_on_cs(active);
     } else if (GPIO_Pin == MCP2515_INT_PIN) {
         sniff_can_on_int();
     }

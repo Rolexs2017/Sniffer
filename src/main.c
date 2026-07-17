@@ -11,7 +11,6 @@
 #include "usb_msc.h"
 
 SPI_HandleTypeDef  hspi1;
-SPI_HandleTypeDef  hspi2;
 SPI_HandleTypeDef  hspi3;
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
@@ -20,7 +19,6 @@ UART_HandleTypeDef huart6;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_SPI1_Init(void);
-static void MX_SPI2_Init(void);
 static void MX_SPI3_Init(void);
 static void MX_USART1_Init(void);
 static void MX_USART2_Init(void);
@@ -36,7 +34,6 @@ int main(void)
     MX_USART1_Init();
     MX_USART2_Init();
     MX_USART6_Init();
-    MX_SPI2_Init();
 
     (void)w25q_init();
     /* Отложить опрос тача, пока UI полностью отрисован */
@@ -47,7 +44,6 @@ int main(void)
     sniff_app_init();
 
     while (1) {
-        host_link_poll();
         sniff_app_poll();
         usb_msc_poll();
         ui_poll();
@@ -178,18 +174,10 @@ static void MX_GPIO_Init(void)
     gpio.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(SNIFF_I2C_SDA_PORT, &gpio);
 
-    /* SPI2 CS EXTI */
-    gpio.Pin = SNIFF_SPI_CS_PIN;
-    gpio.Mode = GPIO_MODE_IT_RISING_FALLING;
-    gpio.Pull = GPIO_PULLUP;
-    HAL_GPIO_Init(SNIFF_SPI_CS_PORT, &gpio);
-
     HAL_NVIC_SetPriority(EXTI1_IRQn, 1, 0);
     HAL_NVIC_EnableIRQ(EXTI1_IRQn); /* MCP INT */
     HAL_NVIC_SetPriority(EXTI9_5_IRQn, 2, 0);
     HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
-    HAL_NVIC_SetPriority(EXTI15_10_IRQn, 2, 0);
-    HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
 }
 
 static void MX_USART1_Init(void)
@@ -254,24 +242,6 @@ static void MX_SPI1_Init(void)
     hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
     hspi1.Init.CRCPolynomial = 10;
     if (HAL_SPI_Init(&hspi1) != HAL_OK) {
-        Error_Handler();
-    }
-}
-
-static void MX_SPI2_Init(void)
-{
-    hspi2.Instance = SPI2;
-    hspi2.Init.Mode = SPI_MODE_SLAVE;
-    hspi2.Init.Direction = SPI_DIRECTION_2LINES;
-    hspi2.Init.DataSize = SPI_DATASIZE_8BIT;
-    hspi2.Init.CLKPolarity = SPI_POLARITY_LOW;
-    hspi2.Init.CLKPhase = SPI_PHASE_1EDGE;
-    hspi2.Init.NSS = SPI_NSS_SOFT;
-    hspi2.Init.FirstBit = SPI_FIRSTBIT_MSB;
-    hspi2.Init.TIMode = SPI_TIMODE_DISABLE;
-    hspi2.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
-    hspi2.Init.CRCPolynomial = 10;
-    if (HAL_SPI_Init(&hspi2) != HAL_OK) {
         Error_Handler();
     }
 }

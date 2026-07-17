@@ -19,8 +19,8 @@ offset  size  field
 |------|--------------|---------|
 | 0x01 | CAN          | id[23:0] BE (3) + dlc (1) + data[0..8]; flags: EXT=1 RTR=2 |
 | 0x02 | USART        | raw bytes |
-| 0x03 | SPI          | raw bytes |
-| 0x04 | I2C          | addr7 (1) + data; flags: READ=1 NACK=2 ERR=4 |
+| 0x03 | —            | reserved (бывший SPI) |
+| 0x04 | I2C          | addr7 (1) + data; flags: READ=1 NACK=2 |
 | 0x05 | RS485        | raw bytes |
 | 0x10 | STATUS       | ch(1) + usart_baud u32 + rs485_baud u32 + can_bitrate u32 (LE) |
 | 0x11 | LOG          | UTF-8 text |
@@ -42,7 +42,7 @@ offset  size  field
 | 0x10 | SCAN_I2C          | start u8, end u8 (default 0x08..0x77) |
 | 0x11 | SCAN_MODBUS       | start u8, end u8, timeout_ms u16 LE (default 1..32, 50 ms) |
 
-Channel mask: bit0 CAN, bit1 USART, bit2 SPI, bit3 I2C, bit4 RS485.
+Channel mask: bit0 CAN, bit1 USART, bit2 reserved, bit3 I2C, bit4 RS485.
 
 ### Scanners
 

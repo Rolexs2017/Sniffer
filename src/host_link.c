@@ -25,11 +25,6 @@ void host_link_init(void)
     (void)HAL_UART_Receive_IT(&huart1, &s_rx, 1);
 }
 
-void host_link_poll(void)
-{
-    /* RX через IRQ */
-}
-
 void host_link_on_byte(uint8_t b)
 {
     sniff_app_on_usb_rx(&b, 1);

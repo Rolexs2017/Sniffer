@@ -81,17 +81,6 @@ void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi)
         gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
         gpio.Alternate = GPIO_AF5_SPI1;
         HAL_GPIO_Init(GPIOA, &gpio);
-    } else if (hspi->Instance == SPI2) {
-        __HAL_RCC_SPI2_CLK_ENABLE();
-        __HAL_RCC_GPIOB_CLK_ENABLE();
-        gpio.Pin = GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15;
-        gpio.Mode = GPIO_MODE_AF_PP;
-        gpio.Pull = GPIO_NOPULL;
-        gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-        gpio.Alternate = GPIO_AF5_SPI2;
-        HAL_GPIO_Init(GPIOB, &gpio);
-        HAL_NVIC_SetPriority(SPI2_IRQn, 2, 0);
-        HAL_NVIC_EnableIRQ(SPI2_IRQn);
     } else if (hspi->Instance == SPI3) {
         __HAL_RCC_SPI3_CLK_ENABLE();
         __HAL_RCC_GPIOB_CLK_ENABLE();
@@ -114,10 +103,6 @@ void HAL_SPI_MspDeInit(SPI_HandleTypeDef *hspi)
     if (hspi->Instance == SPI1) {
         __HAL_RCC_SPI1_CLK_DISABLE();
         HAL_GPIO_DeInit(GPIOA, GPIO_PIN_5 | GPIO_PIN_6 | GPIO_PIN_7);
-    } else if (hspi->Instance == SPI2) {
-        __HAL_RCC_SPI2_CLK_DISABLE();
-        HAL_GPIO_DeInit(GPIOB, GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15);
-        HAL_NVIC_DisableIRQ(SPI2_IRQn);
     } else if (hspi->Instance == SPI3) {
         __HAL_RCC_SPI3_CLK_DISABLE();
         HAL_GPIO_DeInit(GPIOB, GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_5);

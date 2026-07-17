@@ -4,27 +4,12 @@
  */
 #include "scan_modbus.h"
 #include "sniff_rs485.h"
+#include "mb_rtu.h"
 #include "sniffer_config.h"
 #include "main.h"
 #include <string.h>
 
 extern UART_HandleTypeDef huart6;
-
-static uint16_t mb_crc16(const uint8_t *data, uint16_t len)
-{
-    uint16_t crc = 0xFFFF;
-    for (uint16_t i = 0; i < len; i++) {
-        crc ^= data[i];
-        for (uint8_t b = 0; b < 8; b++) {
-            if (crc & 1u) {
-                crc = (uint16_t)((crc >> 1) ^ 0xA001u);
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    return crc;
-}
 
 static void de_tx(bool on)
 {
@@ -50,7 +35,7 @@ static bool probe_addr(uint8_t addr, uint16_t timeout_ms)
     req[3] = 0x00;
     req[4] = 0x00;
     req[5] = 0x01;
-    uint16_t crc = mb_crc16(req, 6);
+    uint16_t crc = mb_rtu_crc16(req, 6);
     req[6] = (uint8_t)(crc & 0xFF);
     req[7] = (uint8_t)(crc >> 8);
 
@@ -85,7 +70,7 @@ static bool probe_addr(uint8_t addr, uint16_t timeout_ms)
                 if (rsp[1] == 0x83) {
                     /* exception: 5 bytes */
                     if (got >= 5) {
-                        uint16_t c = mb_crc16(rsp, 3);
+                        uint16_t c = mb_rtu_crc16(rsp, 3);
                         if (rsp[3] == (uint8_t)(c & 0xFF) && rsp[4] == (uint8_t)(c >> 8)) {
                             return true; /* slave ответил */
                         }
@@ -94,7 +79,7 @@ static bool probe_addr(uint8_t addr, uint16_t timeout_ms)
                     uint8_t bc = rsp[2];
                     uint16_t need = (uint16_t)(3u + bc + 2u);
                     if (got >= need && need <= sizeof(rsp)) {
-                        uint16_t c = mb_crc16(rsp, (uint16_t)(need - 2u));
+                        uint16_t c = mb_rtu_crc16(rsp, (uint16_t)(need - 2u));
                         if (rsp[need - 2] == (uint8_t)(c & 0xFF) &&
                             rsp[need - 1] == (uint8_t)(c >> 8)) {
                             return true;

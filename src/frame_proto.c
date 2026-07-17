@@ -4,7 +4,7 @@
 #include "frame_proto.h"
 #include <string.h>
 
-uint8_t fp_crc8(const uint8_t *data, size_t len)
+static uint8_t fp_crc8(const uint8_t *data, size_t len)
 {
     uint8_t crc = 0;
     for (size_t i = 0; i < len; i++) {
@@ -20,7 +20,7 @@ uint8_t fp_crc8(const uint8_t *data, size_t len)
     return crc;
 }
 
-bool fp_encode(const fp_frame_t *frame, uint8_t *out, size_t out_cap, size_t *out_len)
+static bool fp_encode(const fp_frame_t *frame, uint8_t *out, size_t out_cap, size_t *out_len)
 {
     if (!frame || !out || !out_len) {
         return false;

@@ -16,7 +16,6 @@ extern "C" {
 void sniff_queue_init(void);
 bool sniff_queue_push(uint8_t type, uint8_t flags, const uint8_t *payload, uint16_t len);
 bool sniff_queue_pop(fp_frame_t *out);
-uint16_t sniff_queue_count(void);
 
 #ifdef __cplusplus
 }

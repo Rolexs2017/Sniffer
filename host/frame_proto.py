@@ -10,7 +10,7 @@ MAX_PAYLOAD = 512
 
 TYPE_CAN = 0x01
 TYPE_USART = 0x02
-TYPE_SPI = 0x03
+# 0x03 reserved (former SPI)
 TYPE_I2C = 0x04
 TYPE_RS485 = 0x05
 TYPE_STATUS = 0x10
@@ -30,14 +30,13 @@ CMD_SCAN_MODBUS = 0x11
 
 CH_CAN = 1 << 0
 CH_USART = 1 << 1
-CH_SPI = 1 << 2
+# bit2 reserved (former SPI)
 CH_I2C = 1 << 3
 CH_RS485 = 1 << 4
 
 TYPE_NAMES = {
     TYPE_CAN: "CAN",
     TYPE_USART: "USART",
-    TYPE_SPI: "SPI",
     TYPE_I2C: "I2C",
     TYPE_RS485: "RS485",
     TYPE_STATUS: "STATUS",
@@ -162,7 +161,7 @@ def format_frame(f: Frame) -> str:
         rs485 = struct.unpack_from("<I", f.payload, 5)[0]
         can = struct.unpack_from("<I", f.payload, 9)[0]
         return f"STATUS ch=0x{ch:02X} usart={usart} rs485={rs485} can={can}"
-    if f.type in (TYPE_USART, TYPE_RS485, TYPE_SPI):
+    if f.type in (TYPE_USART, TYPE_RS485):
         text = ""
         try:
             text = f.payload.decode("utf-8", errors="ignore")

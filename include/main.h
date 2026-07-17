@@ -11,7 +11,6 @@ extern "C" {
 #include "stm32f4xx_hal.h"
 
 extern SPI_HandleTypeDef  hspi1; /* W25Q128 + MCP2515 */
-extern SPI_HandleTypeDef  hspi2; /* SPI bus sniffer (slave) */
 extern SPI_HandleTypeDef  hspi3; /* ILI9341 + XPT2046 */
 extern UART_HandleTypeDef huart1; /* host <-> PC */
 extern UART_HandleTypeDef huart2; /* USART sniffer */

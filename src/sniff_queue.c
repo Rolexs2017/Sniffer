@@ -47,8 +47,3 @@ bool sniff_queue_pop(fp_frame_t *out)
     s_count--;
     return true;
 }
-
-uint16_t sniff_queue_count(void)
-{
-    return s_count;
-}

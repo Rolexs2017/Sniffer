@@ -237,11 +237,6 @@ bool usb_msc_is_mounted(void)
     return s_mounted != 0;
 }
 
-uint32_t usb_msc_jedec(void)
-{
-    return w25q_jedec_id();
-}
-
 bool usb_msc_format_disk(void)
 {
     if (!w25q_is_present()) {

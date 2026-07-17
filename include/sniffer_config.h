@@ -19,10 +19,9 @@ extern "C" {
 
 #define SNIFF_CH_CAN     (1u << 0)
 #define SNIFF_CH_USART   (1u << 1)
-#define SNIFF_CH_SPI     (1u << 2)
+/* bit2 reserved (бывший SPI sniff) */
 #define SNIFF_CH_I2C     (1u << 3)
 #define SNIFF_CH_RS485   (1u << 4)
-#define SNIFF_CH_ALL     (0x1Fu)
 
 #ifndef SNIFF_DEFAULT_CHANNELS
 /* CAN выкл. по умолчанию, пока не подключён MCP2515 */
@@ -41,20 +40,12 @@ extern "C" {
 #define SNIFF_CAN_BITRATE       500000u
 #endif
 
-#ifndef SNIFF_SPI_MODE
-#define SNIFF_SPI_MODE          0u
-#endif
-
 #ifndef SNIFF_I2C_MAX_BYTES
 #define SNIFF_I2C_MAX_BYTES     64u
 #endif
 
 #ifndef SNIFF_UART_RX_BUF
 #define SNIFF_UART_RX_BUF       256u
-#endif
-
-#ifndef SNIFF_SPI_RX_BUF
-#define SNIFF_SPI_RX_BUF        256u
 #endif
 
 #ifndef SNIFF_FRAME_QUEUE
@@ -80,10 +71,6 @@ extern "C" {
 #define SNIFF_I2C_SCL_PIN       GPIO_PIN_6
 #define SNIFF_I2C_SDA_PORT      GPIOB
 #define SNIFF_I2C_SDA_PIN       GPIO_PIN_7
-
-/* SPI2 sniffer CS (EXTI) */
-#define SNIFF_SPI_CS_PORT       GPIOB
-#define SNIFF_SPI_CS_PIN        GPIO_PIN_12
 
 /* Onboard W25Q128 — SPI1 */
 #define W25Q_CS_PORT            GPIOA

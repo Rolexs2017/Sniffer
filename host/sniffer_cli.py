@@ -18,7 +18,6 @@ from frame_proto import (
     CH_CAN,
     CH_I2C,
     CH_RS485,
-    CH_SPI,
     CH_USART,
     CMD_GET_STATUS,
     CMD_PING,
@@ -47,7 +46,7 @@ def list_serial_ports() -> None:
 
 def parse_channels(s: str) -> int:
     if s.lower() in ("all", "*"):
-        return CH_CAN | CH_USART | CH_SPI | CH_I2C | CH_RS485
+        return CH_CAN | CH_USART | CH_I2C | CH_RS485
     mask = 0
     for part in s.replace(",", " ").split():
         p = part.strip().lower()
@@ -55,8 +54,6 @@ def parse_channels(s: str) -> int:
             mask |= CH_CAN
         elif p in ("usart", "uart"):
             mask |= CH_USART
-        elif p == "spi":
-            mask |= CH_SPI
         elif p == "i2c":
             mask |= CH_I2C
         elif p == "rs485":

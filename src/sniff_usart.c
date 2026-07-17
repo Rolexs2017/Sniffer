@@ -19,48 +19,6 @@ static sniff_uart_format_t s_fmt = SNIFF_UART_8N1;
 static sniff_usart_frame_fn s_frame_hook;
 static uint32_t s_idle_ms = 5;
 
-static uint32_t idle_ms_for_baud(uint32_t baud)
-{
-    if (baud < 1200u) {
-        baud = 1200u;
-    }
-    uint32_t ms = (38500u / baud) + 1u;
-    if (ms < 2u) {
-        ms = 2u;
-    }
-    if (ms > 25u) {
-        ms = 25u;
-    }
-    return ms;
-}
-
-static void apply_format(UART_HandleTypeDef *h, sniff_uart_format_t fmt)
-{
-    switch (fmt) {
-    case SNIFF_UART_8E1:
-        h->Init.WordLength = UART_WORDLENGTH_9B;
-        h->Init.Parity = UART_PARITY_EVEN;
-        h->Init.StopBits = UART_STOPBITS_1;
-        break;
-    case SNIFF_UART_8O1:
-        h->Init.WordLength = UART_WORDLENGTH_9B;
-        h->Init.Parity = UART_PARITY_ODD;
-        h->Init.StopBits = UART_STOPBITS_1;
-        break;
-    case SNIFF_UART_8N2:
-        h->Init.WordLength = UART_WORDLENGTH_8B;
-        h->Init.Parity = UART_PARITY_NONE;
-        h->Init.StopBits = UART_STOPBITS_2;
-        break;
-    case SNIFF_UART_8N1:
-    default:
-        h->Init.WordLength = UART_WORDLENGTH_8B;
-        h->Init.Parity = UART_PARITY_NONE;
-        h->Init.StopBits = UART_STOPBITS_1;
-        break;
-    }
-}
-
 void sniff_usart_set_config(uint32_t baud, sniff_uart_format_t fmt)
 {
     if (baud == 0) {
@@ -71,12 +29,12 @@ void sniff_usart_set_config(uint32_t baud, sniff_uart_format_t fmt)
     }
     s_baud = baud;
     s_fmt = fmt;
-    s_idle_ms = idle_ms_for_baud(baud);
+    s_idle_ms = sniff_uart_idle_ms(baud);
 
     HAL_UART_Abort_IT(&huart2);
     huart2.Init.BaudRate = baud;
     huart2.Init.Mode = UART_MODE_RX;
-    apply_format(&huart2, fmt);
+    sniff_uart_apply_format(&huart2, fmt);
     (void)HAL_UART_Init(&huart2);
 }
 
@@ -86,21 +44,6 @@ bool sniff_usart_init(uint32_t baud)
     s_len = 0;
     s_enabled = true;
     return true;
-}
-
-void sniff_usart_set_baud(uint32_t baud)
-{
-    sniff_usart_set_config(baud, s_fmt);
-}
-
-uint32_t sniff_usart_get_baud(void)
-{
-    return s_baud;
-}
-
-sniff_uart_format_t sniff_usart_get_format(void)
-{
-    return s_fmt;
 }
 
 void sniff_usart_set_frame_hook(sniff_usart_frame_fn fn)

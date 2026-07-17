@@ -99,7 +99,7 @@ bool w25q_read(uint32_t addr, uint8_t *buf, size_t len)
     return true;
 }
 
-bool w25q_page_program(uint32_t addr, const uint8_t *buf, size_t len)
+static bool w25q_page_program(uint32_t addr, const uint8_t *buf, size_t len)
 {
     if (!buf || len == 0 || len > W25Q_PAGE_SIZE) {
         return false;

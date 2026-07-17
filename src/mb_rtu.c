@@ -34,17 +34,6 @@ uint16_t mb_rtu_crc16(const uint8_t *data, uint16_t len)
     return crc;
 }
 
-const char *mb_dir_name(mb_dir_t dir)
-{
-    switch (dir) {
-    case MB_DIR_REQ: return "REQ";
-    case MB_DIR_RSP: return "RSP";
-    case MB_DIR_BAD: return "BAD";
-    case MB_DIR_UNK:
-    default:         return "???";
-    }
-}
-
 static bool looks_like_request(const uint8_t *d, uint16_t len, uint8_t fc)
 {
     switch (fc) {

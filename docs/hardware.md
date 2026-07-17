@@ -1,6 +1,8 @@
 # Подключение — WeAct BlackPill V3.1 (STM32F411CCU6)
 
-Все сигналы **3.3 V**.
+Все сигналы **3.3 V**. Пины заданы в [`include/sniffer_config.h`](../include/sniffer_config.h).
+
+Краткая версия также в [README.md](../README.md#подключение-к-stm32).
 
 ## Важно про F411
 
@@ -8,34 +10,57 @@
 |-------------|-------------|
 | Нет bxCAN | Внешний **MCP2515** на SPI1 (CS=PB0, INT=PB1) |
 | Нет USART3 | RS485 на **USART6 / PA11–PA12** |
-| PA11/PA12 = USB | **Режимы взаимоисключающие:** в UI «USB-накопитель» RS485 отключается, пины отдаются USB OTG FS (MSC на W25Q128) |
+| PA11/PA12 = USB | **Взаимоисключающе:** в UI «USB-накопитель» RS485 отключается, пины → USB OTG FS |
 | SPI1 занят W25Q | MCP2515 делит SPI1, отдельный CS |
-| SPI2 — sniffer | Дисплей на **SPI3** |
+| Дисплей | **SPI3** (PB3–5) |
 
-## Режимы UI
+## Схема блоков
 
-1. **Сниффер** — заглушка (следующая итерация)
-2. **Сканер** — I2C / Modbus + Обновить / Назад
-3. **USB-накопитель** — Mass Storage на onboard W25Q128 (FAT16, метка `SNIFFER`); KEY/тач «Назад» возвращает RS485
+```mermaid
+flowchart TB
+  MCU["STM32F411CC<br/>BlackPill V3.1"]
 
-## Пины
+  MCU -->|SPI1 PA4-7| W25["W25Q128 onboard"]
+  MCU -->|SPI1 + PB0/PB1| MCP["MCP2515 CAN"]
+  MCU -->|SPI3 PB3-5 + GPIO| TFT["2.8″ ILI9341 + XPT2046"]
+  MCU -->|USART1 PA9/10| HOST["ПК USB-UART @ 115200"]
+  MCU -->|USART2 PA3| UART["UART sniff RX"]
+  MCU -->|USART6 PA11/12 + PB2| RS["RS485 / Modbus"]
+  MCU -->|PB6/PB7| I2C["I2C sniff / scan"]
+  MCU -->|USB PA11/12| MSC["USB MSC том SNIFFER"]
+```
 
-| Функция | Пин | Примечание |
-|---------|-----|------------|
-| Host USART1 | PA9 TX / PA10 RX | USB‑UART → ПК |
-| USART sniff | PA3 RX | USART2 |
-| RS485 | PA12 RX, PA11 TX, DE=PB2 | USART6 |
-| SPI sniff | PB13–15, CS PB12 | SPI2 slave |
-| I2C sniff / scan | PB6/PB7 | EXTI + master scan |
-| LED | PC13 | active low |
-| W25Q128 | PA4–7 | SPI1 |
-| MCP2515 | PB0 CS, PB1 INT | SPI1 |
-| **ILI9341** | см. ниже | SPI3 |
-| **XPT2046** | см. ниже | SPI3 shared |
+## Полная таблица пинов
+
+| Пин | Функция | Направление | Примечание |
+|-----|---------|-------------|------------|
+| PA0 | KEY | IN, pull-up | Кнопка платы, active low |
+| PA1 | T_IRQ | IN | XPT2046 interrupt |
+| PA3 | USART2 RX | IN | Сниффер UART |
+| PA4 | W25Q CS | OUT | Soft CS, idle HIGH |
+| PA5 | SPI1 SCK | OUT | W25Q + MCP2515 |
+| PA6 | SPI1 MISO | IN | |
+| PA7 | SPI1 MOSI | OUT | |
+| PA8 | TFT BL | OUT | Подсветка |
+| PA9 | USART1 TX | OUT | Host CLI |
+| PA10 | USART1 RX | IN | Host CLI |
+| PA11 | USART6 TX / USB D− | — | RS485 **или** USB |
+| PA12 | USART6 RX / USB D+ | — | RS485 **или** USB |
+| PA15 | T_CS | OUT | Touch chip-select |
+| PB0 | MCP2515 CS | OUT | Soft CS |
+| PB1 | MCP2515 INT | IN, EXTI | Falling |
+| PB2 | RS485 DE/RE | OUT | LOW = listen |
+| PB3 | SPI3 SCK | OUT | TFT + touch |
+| PB4 | SPI3 MISO | IN | **T_DO обязателен** |
+| PB5 | SPI3 MOSI | OUT | TFT + touch |
+| PB6 | I2C SCL | EXTI / AF | Sniff + scan |
+| PB7 | I2C SDA | EXTI / AF | Sniff + scan |
+| PB8 | TFT CS | OUT | |
+| PB9 | TFT DC | OUT | |
+| PB10 | TFT RST | OUT | |
+| PC13 | LED | OUT | Active low |
 
 ## Дисплей 2.8" SPI ILI9341 + Touch
-
-Типичный модуль с XPT2046 на той же SPI-шине:
 
 ```
 BlackPill          2.8" TFT
@@ -51,30 +76,38 @@ PA15 CS     ─────  T_CS (touch)
 PA1  IRQ    ─────  T_IRQ
 ```
 
-На экране: главное меню (**Сниффер** / **Сканер** / **USB-накопитель**).
-В сканере: **Скан I2C**, **Скан MB**, **Обновить**, **Назад**.
-
-Тач определяется по **давлению Z**.
-
-Если внизу **`NO T_DO!`** или раньше было **`Z=4095`** постоянно — нет данных с XPT2046:
-
-```
-T_DO (MISO) ──► PB4   ← обязательно!
-T_CS        ──► PA15
-T_CLK       ──► PB3   (общий SCK)
-T_DIN       ──► PB5   (общий MOSI)
-```
-
-Без **T_DO→PB4** экран рисует (MOSI), а тач молчит. Пользуйся кнопкой **KEY**.
+Без **T_DO → PB4** экран рисует, тач не работает. Пользуйся кнопкой **KEY**.
 
 ## MCP2515 (CAN)
 
 ```
-PA5/6/7 + PB0 CS + PB1 INT
+PA5 SCK  ─── SCK
+PA6 MISO ─── SO
+PA7 MOSI ─── SI
+PB0 CS   ─── CS
+PB1 INT  ─── INT
+3V3/GND
 ```
+
+Кварц на модуле: по умолчанию `MCP2515_OSC_HZ = 8 MHz` (`sniffer_config.h`).
+
+## RS485 (USART6)
+
+```
+PA11 ─── DI  (TX)
+PA12 ─── RO  (RX)
+PB2  ─── DE+RE (LOW = приём)
+```
+
+В режиме **USB-накопитель** эти пины отдаются USB; RS485 паузируется в софте.
+
+## Onboard W25Q128
+
+Уже разведён на плате: **SPI1 PA4–PA7**. Используется для USB MSC и файлов логов сниффера (`MBLOG.TXT`, `UARTLOG.TXT`, …).
 
 ## Кварц / прошивка
 
 ```bash
-pio run -e blackpill_f411cc -t upload
+pio run -e blackpill_f411cc -t upload       # HSE 25 MHz
+pio run -e blackpill_f411cc_xtal8 -t upload # HSE 8 MHz
 ```

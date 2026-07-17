@@ -22,7 +22,7 @@ extern SPI_HandleTypeDef hspi3;
 #endif
 
 #ifndef TOUCH_Z_THRESHOLD
-#define TOUCH_Z_THRESHOLD  40
+#define TOUCH_Z_THRESHOLD  100
 #endif
 
 #ifndef TOUCH_SWAP_XY
@@ -154,11 +154,6 @@ void xpt2046_enable(bool on)
     pins_to_spi();
 }
 
-bool xpt2046_bus_ok(void)
-{
-    return 1;
-}
-
 bool xpt2046_init(void)
 {
     tft_cs_hi();
@@ -170,25 +165,6 @@ bool xpt2046_init(void)
     (void)read_adc(0xD0);
     pins_to_spi();
     return true;
-}
-
-bool xpt2046_probe(void)
-{
-    s_enabled = 1;
-    (void)read_adc(0xD0);
-    pins_to_spi();
-    return true;
-}
-
-bool xpt2046_touched(void)
-{
-    if (!s_enabled) {
-        return false;
-    }
-    if (HAL_GPIO_ReadPin(TOUCH_IRQ_PORT, TOUCH_IRQ_PIN) == GPIO_PIN_RESET) {
-        return true;
-    }
-    return read_z() >= TOUCH_Z_THRESHOLD;
 }
 
 static uint16_t map_u16(uint16_t v, uint16_t in_min, uint16_t in_max, uint16_t out_max)
@@ -205,7 +181,7 @@ static uint16_t map_u16(uint16_t v, uint16_t in_min, uint16_t in_max, uint16_t o
     return (uint16_t)(((uint32_t)(v - in_min) * out_max) / (uint32_t)(in_max - in_min));
 }
 
-void xpt2046_sample_raw(uint16_t *x, uint16_t *y, uint16_t *z)
+static void xpt2046_sample_raw(uint16_t *x, uint16_t *y, uint16_t *z)
 {
     uint32_t sx = 0, sy = 0;
     for (int i = 0; i < 3; i++) {
@@ -238,18 +214,39 @@ bool xpt2046_read(uint16_t *x, uint16_t *y)
     uint16_t rx, ry, rz;
     xpt2046_sample_raw(&rx, &ry, &rz);
 
-    /* Касание: Z, IRQ, или «живые» mid-range координаты */
-    bool pressed = irq || (rz >= TOUCH_Z_THRESHOLD) ||
-                   (rx > 150 && rx < 3950 && ry > 150 && ry < 3950 && rz > 10);
-
+    /* Только давление Z (+ IRQ как подсказка). Без mid-range эвристики —
+     * она давала ложные касания от шума. */
+    bool pressed = (rz >= TOUCH_Z_THRESHOLD);
+    if (!pressed && irq && rz >= (TOUCH_Z_THRESHOLD / 2u)) {
+        pressed = true;
+    }
     if (!pressed) {
         return false;
     }
 
-    /* отсев полного мусора */
-    if (rx < 50 || ry < 50) {
+    if (rx < TOUCH_X_MIN || rx > TOUCH_X_MAX || ry < TOUCH_Y_MIN || ry > TOUCH_Y_MAX) {
         return false;
     }
+
+    /* повторный сэмпл — координаты должны совпасть */
+    uint16_t rx2, ry2, rz2;
+    xpt2046_sample_raw(&rx2, &ry2, &rz2);
+    if (rz2 < (TOUCH_Z_THRESHOLD / 2u)) {
+        return false;
+    }
+    int16_t dx = (int16_t)rx - (int16_t)rx2;
+    int16_t dy = (int16_t)ry - (int16_t)ry2;
+    if (dx < 0) {
+        dx = (int16_t)(-dx);
+    }
+    if (dy < 0) {
+        dy = (int16_t)(-dy);
+    }
+    if (dx > 80 || dy > 80) {
+        return false;
+    }
+    rx = (uint16_t)(((uint32_t)rx + rx2) / 2u);
+    ry = (uint16_t)(((uint32_t)ry + ry2) / 2u);
 
     uint16_t raw_x = rx;
     uint16_t raw_y = ry;
@@ -273,9 +270,4 @@ bool xpt2046_read(uint16_t *x, uint16_t *y)
     *x = sx_scr;
     *y = sy_scr;
     return true;
-}
-
-uint16_t xpt2046_raw_z(void)
-{
-    return s_last_z;
 }

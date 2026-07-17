@@ -4,7 +4,6 @@
 #include "scan_i2c.h"
 #include "sniff_i2c.h"
 #include "sniffer_config.h"
-#include "main.h"
 
 static I2C_HandleTypeDef hi2c_scan;
 
