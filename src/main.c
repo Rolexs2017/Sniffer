@@ -146,9 +146,7 @@ static void MX_GPIO_Init(void)
     gpio.Pin = TFT_RST_PIN;
     HAL_GPIO_Init(TFT_RST_PORT, &gpio);
     HAL_GPIO_WritePin(TFT_RST_PORT, TFT_RST_PIN, GPIO_PIN_SET);
-    gpio.Pin = TFT_BL_PIN;
-    HAL_GPIO_Init(TFT_BL_PORT, &gpio);
-    HAL_GPIO_WritePin(TFT_BL_PORT, TFT_BL_PIN, GPIO_PIN_SET);
+    /* TFT_BL → PWM в ili9341_init (TIM1_CH1) */
     gpio.Pin = TOUCH_CS_PIN;
     HAL_GPIO_Init(TOUCH_CS_PORT, &gpio);
     HAL_GPIO_WritePin(TOUCH_CS_PORT, TOUCH_CS_PIN, GPIO_PIN_SET);

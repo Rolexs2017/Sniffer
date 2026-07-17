@@ -1,0 +1,90 @@
+/**
+ * @file ui_settings.c
+ */
+#include "ui_settings.h"
+#include "w25q128.h"
+#include "sniffer_config.h"
+#include <string.h>
+#include <stddef.h>
+
+#define UI_SET_MAGIC   0x534E4655u /* 'SNFU' */
+#define UI_SET_ADDR    (W25Q_FLASH_SIZE - W25Q_SECTOR_SIZE)
+
+typedef struct {
+    uint32_t magic;
+    uint8_t  brightness;
+    uint8_t  reserved[3];
+    uint16_t x_min, x_max, y_min, y_max;
+    uint32_t crc;
+} ui_set_blob_t;
+
+static uint32_t blob_crc(const ui_set_blob_t *b)
+{
+    const uint8_t *p = (const uint8_t *)b;
+    uint32_t c = 0;
+    for (size_t i = 0; i < offsetof(ui_set_blob_t, crc); i++) {
+        c = (c * 131u) + p[i];
+    }
+    return c;
+}
+
+void ui_settings_defaults(ui_settings_t *s)
+{
+    if (!s) {
+        return;
+    }
+    s->brightness = 100;
+    s->cal.x_min = 200;
+    s->cal.x_max = 3900;
+    s->cal.y_min = 200;
+    s->cal.y_max = 3900;
+}
+
+bool ui_settings_load(ui_settings_t *s)
+{
+    if (!s) {
+        return false;
+    }
+    ui_settings_defaults(s);
+    if (!w25q_is_present()) {
+        return false;
+    }
+    ui_set_blob_t b;
+    if (!w25q_read(UI_SET_ADDR, (uint8_t *)&b, sizeof(b))) {
+        return false;
+    }
+    if (b.magic != UI_SET_MAGIC || b.crc != blob_crc(&b)) {
+        return false;
+    }
+    if (b.brightness >= 5u && b.brightness <= 100u) {
+        s->brightness = b.brightness;
+    }
+    if (b.x_max > (uint16_t)(b.x_min + 100u) &&
+        b.y_max > (uint16_t)(b.y_min + 100u)) {
+        s->cal.x_min = b.x_min;
+        s->cal.x_max = b.x_max;
+        s->cal.y_min = b.y_min;
+        s->cal.y_max = b.y_max;
+    }
+    return true;
+}
+
+bool ui_settings_save(const ui_settings_t *s)
+{
+    if (!s || !w25q_is_present()) {
+        return false;
+    }
+    ui_set_blob_t b;
+    memset(&b, 0, sizeof(b));
+    b.magic = UI_SET_MAGIC;
+    b.brightness = s->brightness;
+    b.x_min = s->cal.x_min;
+    b.x_max = s->cal.x_max;
+    b.y_min = s->cal.y_min;
+    b.y_max = s->cal.y_max;
+    b.crc = blob_crc(&b);
+    if (!w25q_sector_erase(UI_SET_ADDR)) {
+        return false;
+    }
+    return w25q_write(UI_SET_ADDR, (const uint8_t *)&b, sizeof(b));
+}

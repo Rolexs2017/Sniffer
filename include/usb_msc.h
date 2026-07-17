@@ -17,7 +17,9 @@ void usb_msc_poll(void);
 bool usb_msc_is_active(void);
 bool usb_msc_is_mounted(void);
 const char *usb_msc_diag(void);
-bool usb_msc_format_disk(void); /* отключить MSC → format → снова connect */
+bool usb_msc_format_disk(void);
+/** Удалить лог-файлы на томе (MSC временно disconnect). */
+bool usb_msc_clear_logs(void);
 
 #ifdef __cplusplus
 }

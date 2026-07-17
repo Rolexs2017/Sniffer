@@ -40,6 +40,11 @@ static uint16_t s_last_z;
 static uint16_t s_raw_x;
 static uint16_t s_raw_y;
 
+static uint16_t s_xmin = TOUCH_X_MIN;
+static uint16_t s_xmax = TOUCH_X_MAX;
+static uint16_t s_ymin = TOUCH_Y_MIN;
+static uint16_t s_ymax = TOUCH_Y_MAX;
+
 static void delay_short(void)
 {
     for (volatile int i = 0; i < 8; i++) {
@@ -162,9 +167,47 @@ bool xpt2046_init(void)
     s_last_z = 0;
     s_raw_x = 0;
     s_raw_y = 0;
+    s_xmin = TOUCH_X_MIN;
+    s_xmax = TOUCH_X_MAX;
+    s_ymin = TOUCH_Y_MIN;
+    s_ymax = TOUCH_Y_MAX;
     (void)read_adc(0xD0);
     pins_to_spi();
     return true;
+}
+
+void xpt2046_get_cal(xpt2046_cal_t *cal)
+{
+    if (!cal) {
+        return;
+    }
+    cal->x_min = s_xmin;
+    cal->x_max = s_xmax;
+    cal->y_min = s_ymin;
+    cal->y_max = s_ymax;
+}
+
+void xpt2046_set_cal(const xpt2046_cal_t *cal)
+{
+    if (!cal) {
+        return;
+    }
+    if (cal->x_max > (uint16_t)(cal->x_min + 100u)) {
+        s_xmin = cal->x_min;
+        s_xmax = cal->x_max;
+    }
+    if (cal->y_max > (uint16_t)(cal->y_min + 100u)) {
+        s_ymin = cal->y_min;
+        s_ymax = cal->y_max;
+    }
+}
+
+void xpt2046_reset_cal(void)
+{
+    s_xmin = TOUCH_X_MIN;
+    s_xmax = TOUCH_X_MAX;
+    s_ymin = TOUCH_Y_MIN;
+    s_ymax = TOUCH_Y_MAX;
 }
 
 static uint16_t map_u16(uint16_t v, uint16_t in_min, uint16_t in_max, uint16_t out_max)
@@ -224,7 +267,10 @@ bool xpt2046_read(uint16_t *x, uint16_t *y)
         return false;
     }
 
-    if (rx < TOUCH_X_MIN || rx > TOUCH_X_MAX || ry < TOUCH_Y_MIN || ry > TOUCH_Y_MAX) {
+    if (rx < (s_xmin > 50u ? (uint16_t)(s_xmin - 50u) : 0u) ||
+        rx > (uint16_t)(s_xmax + 50u) ||
+        ry < (s_ymin > 50u ? (uint16_t)(s_ymin - 50u) : 0u) ||
+        ry > (uint16_t)(s_ymax + 50u)) {
         return false;
     }
 
@@ -257,8 +303,8 @@ bool xpt2046_read(uint16_t *x, uint16_t *y)
     raw_y = t;
 #endif
 
-    uint16_t sx_scr = map_u16(raw_x, TOUCH_X_MIN, TOUCH_X_MAX, TFT_WIDTH - 1);
-    uint16_t sy_scr = map_u16(raw_y, TOUCH_Y_MIN, TOUCH_Y_MAX, TFT_HEIGHT - 1);
+    uint16_t sx_scr = map_u16(raw_x, s_xmin, s_xmax, TFT_WIDTH - 1);
+    uint16_t sy_scr = map_u16(raw_y, s_ymin, s_ymax, TFT_HEIGHT - 1);
 
 #if TOUCH_INVERT_X
     sx_scr = (uint16_t)((TFT_WIDTH - 1) - sx_scr);
@@ -269,5 +315,32 @@ bool xpt2046_read(uint16_t *x, uint16_t *y)
 
     *x = sx_scr;
     *y = sy_scr;
+    return true;
+}
+
+bool xpt2046_read_raw(uint16_t *raw_x, uint16_t *raw_y)
+{
+    if (!raw_x || !raw_y || !s_enabled) {
+        return false;
+    }
+    uint16_t rx, ry, rz;
+    xpt2046_sample_raw(&rx, &ry, &rz);
+    if (rz < TOUCH_Z_THRESHOLD) {
+        return false;
+    }
+    uint16_t rx2, ry2, rz2;
+    xpt2046_sample_raw(&rx2, &ry2, &rz2);
+    if (rz2 < (TOUCH_Z_THRESHOLD / 2u)) {
+        return false;
+    }
+    rx = (uint16_t)(((uint32_t)rx + rx2) / 2u);
+    ry = (uint16_t)(((uint32_t)ry + ry2) / 2u);
+#if TOUCH_SWAP_XY
+    uint16_t t = rx;
+    rx = ry;
+    ry = t;
+#endif
+    *raw_x = rx;
+    *raw_y = ry;
     return true;
 }

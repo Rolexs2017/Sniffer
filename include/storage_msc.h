@@ -14,6 +14,11 @@ extern "C" {
 
 #define STORAGE_MSC_BLOCK_SIZE  512u
 
+/** Макс. размер одного активного лог-файла до ротации. */
+#define STORAGE_LOG_MAX_BYTES   (512u * 1024u)
+/** Число архивных копий (NAME1…NAME3) помимо активного *.TXT. */
+#define STORAGE_LOG_ROTATIONS   3u
+
 typedef struct {
     uint32_t total_bytes;
     uint32_t free_bytes;
@@ -34,6 +39,17 @@ bool     storage_log_begin(const char *name_8_3);
 bool     storage_log_write(const void *data, uint16_t len);
 bool     storage_log_end(void);
 bool     storage_log_is_open(void);
+uint32_t storage_log_size(void); /* размер открытого файла, иначе 0 */
+
+/** Удалить один файл 8.3 из корня (закрывает лог, если это он). */
+bool     storage_log_delete(const char *name_8_3);
+/** Удалить все известные лог-файлы и их ротации. */
+bool     storage_log_clear_all(void);
+/** Размер файла 8.3 (0 и false — нет файла). */
+bool     storage_log_stat(const char *name_8_3, uint32_t *size_out);
+/** Чтение куска файла с offset (не трогает открытый append-лог другого файла). */
+bool     storage_log_read_at(const char *name_8_3, uint32_t offset,
+                             void *dst, uint16_t len, uint16_t *got);
 
 #ifdef __cplusplus
 }

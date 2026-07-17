@@ -15,7 +15,8 @@ static uint8_t s_dirty;
 
 uint32_t storage_msc_block_count(void)
 {
-    return W25Q_FLASH_SIZE / STORAGE_MSC_BLOCK_SIZE;
+    /* Последний erase-сектор (4 KB) зарезервирован под ui_settings. */
+    return (W25Q_FLASH_SIZE - W25Q_SECTOR_SIZE) / STORAGE_MSC_BLOCK_SIZE;
 }
 
 static bool flush_cache(void)

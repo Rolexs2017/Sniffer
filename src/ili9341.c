@@ -8,6 +8,76 @@
 
 extern SPI_HandleTypeDef hspi3;
 
+static uint8_t s_bl_pct = 100;
+static TIM_HandleTypeDef s_htim1;
+static uint8_t s_bl_pwm_ok;
+
+static void backlight_pwm_init(void)
+{
+    __HAL_RCC_TIM1_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+
+    GPIO_InitTypeDef g = {0};
+    g.Pin = TFT_BL_PIN;
+    g.Mode = GPIO_MODE_AF_PP;
+    g.Pull = GPIO_NOPULL;
+    g.Speed = GPIO_SPEED_FREQ_LOW;
+    g.Alternate = GPIO_AF1_TIM1;
+    HAL_GPIO_Init(TFT_BL_PORT, &g);
+
+    s_htim1.Instance = TIM1;
+    s_htim1.Init.Prescaler = 83;
+    s_htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
+    s_htim1.Init.Period = 999;
+    s_htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+    s_htim1.Init.RepetitionCounter = 0;
+    s_htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+    if (HAL_TIM_PWM_Init(&s_htim1) != HAL_OK) {
+        g.Mode = GPIO_MODE_OUTPUT_PP;
+        g.Alternate = 0;
+        HAL_GPIO_Init(TFT_BL_PORT, &g);
+        HAL_GPIO_WritePin(TFT_BL_PORT, TFT_BL_PIN, GPIO_PIN_SET);
+        s_bl_pwm_ok = 0;
+        return;
+    }
+
+    TIM_OC_InitTypeDef oc = {0};
+    oc.OCMode = TIM_OCMODE_PWM1;
+    oc.Pulse = 999;
+    oc.OCPolarity = TIM_OCPOLARITY_HIGH;
+    oc.OCNPolarity = TIM_OCNPOLARITY_HIGH;
+    oc.OCFastMode = TIM_OCFAST_DISABLE;
+    oc.OCIdleState = TIM_OCIDLESTATE_RESET;
+    oc.OCNIdleState = TIM_OCNIDLESTATE_RESET;
+    (void)HAL_TIM_PWM_ConfigChannel(&s_htim1, &oc, TIM_CHANNEL_1);
+    (void)HAL_TIM_PWM_Start(&s_htim1, TIM_CHANNEL_1);
+    __HAL_TIM_MOE_ENABLE(&s_htim1);
+    s_bl_pwm_ok = 1;
+}
+
+void ili9341_set_backlight(uint8_t percent)
+{
+    if (percent > 100u) {
+        percent = 100u;
+    }
+    if (percent > 0u && percent < 5u) {
+        percent = 5u;
+    }
+    s_bl_pct = percent;
+    if (s_bl_pwm_ok) {
+        uint32_t pulse = ((uint32_t)percent * 999u) / 100u;
+        __HAL_TIM_SET_COMPARE(&s_htim1, TIM_CHANNEL_1, pulse);
+    } else {
+        HAL_GPIO_WritePin(TFT_BL_PORT, TFT_BL_PIN,
+                          percent ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    }
+}
+
+uint8_t ili9341_get_backlight(void)
+{
+    return s_bl_pct;
+}
+
 /* ASCII 32..126 */
 static const uint8_t font5x7[][5] = {
     {0x00,0x00,0x00,0x00,0x00},{0x00,0x00,0x5F,0x00,0x00},{0x00,0x07,0x00,0x07,0x00},
@@ -261,7 +331,8 @@ bool ili9341_init(void)
 {
     touch_idle();
     cs_high();
-    HAL_GPIO_WritePin(TFT_BL_PORT, TFT_BL_PIN, GPIO_PIN_SET);
+    backlight_pwm_init();
+    ili9341_set_backlight(100);
 
     HAL_GPIO_WritePin(TFT_RST_PORT, TFT_RST_PIN, GPIO_PIN_RESET);
     HAL_Delay(50);
