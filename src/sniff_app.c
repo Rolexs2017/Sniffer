@@ -23,6 +23,7 @@ extern UART_HandleTypeDef huart6;
 static uint8_t s_channels = SNIFF_DEFAULT_CHANNELS;
 static uint32_t s_usart_baud = SNIFF_USART_BAUD;
 static uint32_t s_rs485_baud = SNIFF_RS485_BAUD;
+static sniff_uart_format_t s_rs485_fmt = SNIFF_UART_8N1;
 static uint32_t s_can_bitrate = SNIFF_CAN_BITRATE;
 static uint8_t s_rs485_paused;
 
@@ -87,7 +88,7 @@ static void on_cmd(uint8_t cmd, const uint8_t *payload, uint16_t len)
     case FP_CMD_SET_RS485_BAUD:
         if (len >= 4) {
             memcpy(&s_rs485_baud, payload, 4);
-            sniff_rs485_set_baud(s_rs485_baud);
+            sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
             (void)sniff_rs485_init(s_rs485_baud);
             uart_start_it();
         }
@@ -172,6 +173,7 @@ void sniff_app_init(void)
         (void)sniff_usart_init(s_usart_baud);
     }
     if (s_channels & SNIFF_CH_RS485) {
+        sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
         (void)sniff_rs485_init(s_rs485_baud);
     }
     if (s_channels & SNIFF_CH_SPI) {
@@ -220,11 +222,34 @@ void sniff_app_resume_rs485(void)
 {
     s_rs485_paused = 0;
     if (s_channels & SNIFF_CH_RS485) {
-        sniff_rs485_set_baud(s_rs485_baud);
+        sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
         (void)sniff_rs485_init(s_rs485_baud);
         sniff_rs485_enable(true);
         (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
     }
+}
+
+void sniff_app_set_rs485_config(uint32_t baud, uint8_t format)
+{
+    s_rs485_baud = baud ? baud : SNIFF_RS485_BAUD;
+    if (format > (uint8_t)SNIFF_UART_8N2) {
+        format = (uint8_t)SNIFF_UART_8N1;
+    }
+    s_rs485_fmt = (sniff_uart_format_t)format;
+    sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
+    if (!s_rs485_paused) {
+        uart_start_it();
+    }
+}
+
+uint32_t sniff_app_rs485_baud(void)
+{
+    return s_rs485_baud;
+}
+
+uint8_t sniff_app_rs485_format(void)
+{
+    return (uint8_t)s_rs485_fmt;
 }
 
 void sniff_app_on_usb_rx(const uint8_t *data, uint32_t len)
@@ -235,6 +260,31 @@ void sniff_app_on_usb_rx(const uint8_t *data, uint32_t len)
 uint8_t sniff_app_channels(void)
 {
     return s_channels;
+}
+
+void sniff_app_set_channels(uint8_t channels)
+{
+    s_channels = channels;
+    if ((s_channels & SNIFF_CH_CAN) != 0) {
+        (void)sniff_can_init(s_can_bitrate);
+    }
+    if ((s_channels & SNIFF_CH_USART) != 0) {
+        (void)sniff_usart_init(s_usart_baud);
+    }
+    if ((s_channels & SNIFF_CH_RS485) != 0) {
+        sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
+        (void)sniff_rs485_init(s_rs485_baud);
+    }
+    if ((s_channels & SNIFF_CH_SPI) != 0) {
+        (void)sniff_spi_init(SNIFF_SPI_MODE);
+    }
+    if ((s_channels & SNIFF_CH_I2C) != 0) {
+        (void)sniff_i2c_init();
+    }
+    apply_channels();
+    if (!s_rs485_paused) {
+        uart_start_it();
+    }
 }
 
 void sniff_app_uart_restart(void)

@@ -74,6 +74,14 @@ bool storage_msc_read(uint32_t lba, uint8_t *buf, uint32_t count)
 
 bool storage_msc_write(uint32_t lba, const uint8_t *buf, uint32_t count)
 {
+    if (!storage_msc_write_cached(lba, buf, count)) {
+        return false;
+    }
+    return flush_cache();
+}
+
+bool storage_msc_write_cached(uint32_t lba, const uint8_t *buf, uint32_t count)
+{
     if (!buf || count == 0) {
         return false;
     }
@@ -91,6 +99,11 @@ bool storage_msc_write(uint32_t lba, const uint8_t *buf, uint32_t count)
         memcpy(s_sector_buf + off, buf + i * STORAGE_MSC_BLOCK_SIZE, STORAGE_MSC_BLOCK_SIZE);
         s_dirty = 1;
     }
+    return true;
+}
+
+bool storage_msc_sync(void)
+{
     return flush_cache();
 }
 
