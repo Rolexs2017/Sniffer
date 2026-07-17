@@ -14,10 +14,18 @@ extern "C" {
 
 #define STORAGE_MSC_BLOCK_SIZE  512u
 
+typedef struct {
+    uint32_t total_bytes;
+    uint32_t free_bytes;
+    bool     ok;
+} storage_msc_space_t;
+
 uint32_t storage_msc_block_count(void);
 bool     storage_msc_read(uint32_t lba, uint8_t *buf, uint32_t count);
 bool     storage_msc_write(uint32_t lba, const uint8_t *buf, uint32_t count);
-bool     storage_msc_ensure_fat16(void); /* однократная разметка, если нет FAT */
+bool     storage_msc_ensure_fat16(void); /* разметка, если нет FAT */
+bool     storage_msc_format(void);       /* принудительная переразметка */
+bool     storage_msc_get_space(storage_msc_space_t *out);
 
 #ifdef __cplusplus
 }

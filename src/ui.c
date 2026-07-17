@@ -10,6 +10,7 @@
 #include "scan_i2c.h"
 #include "scan_modbus.h"
 #include "usb_msc.h"
+#include "storage_msc.h"
 #include "w25q128.h"
 #include "main.h"
 #include <stdio.h>
@@ -38,14 +39,24 @@ static const btn_t s_btn_back_sc = { 165, 96, 145, 36, "Назад" };
 
 static const btn_t s_btn_back = { 10, 168, 300, 36, "Назад" };
 
+static const btn_t s_btn_usb_fmt  = { 10,  152, 145, 36, "Формат" };
+static const btn_t s_btn_usb_back = { 165, 152, 145, 36, "Назад" };
+static const btn_t s_btn_yes = { 10,  130, 145, 40, "Да" };
+static const btn_t s_btn_no  = { 165, 130, 145, 40, "Нет" };
+
 static ui_screen_t s_screen;
 static uint8_t s_home_sel; /* KEY highlight 0..2 */
+static uint8_t s_usb_confirm; /* 1 = диалог форматирования */
 static char s_status[96];
 static char s_result[128];
 static uint32_t s_last_touch_ms;
 static uint32_t s_last_status_ms;
 static uint32_t s_last_key_ms;
 static uint8_t  s_key_action; /* scanner KEY: 0=I2C 1=MB 2=REF */
+static uint32_t s_usb_total_cached;
+static uint32_t s_usb_free_cached;
+static uint8_t  s_usb_space_ok;
+static uint8_t  s_usb_mounted_cached;
 
 static void led_blink(uint8_t times)
 {
@@ -90,7 +101,12 @@ static void draw_footer(void)
 
 static void set_status(const char *s)
 {
-    snprintf(s_status, sizeof(s_status), "%s", s ? s : "");
+    char next[sizeof(s_status)];
+    snprintf(next, sizeof(next), "%s", s ? s : "");
+    if (strcmp(s_status, next) == 0) {
+        return;
+    }
+    memcpy(s_status, next, sizeof(s_status));
     draw_footer();
 }
 
@@ -147,6 +163,7 @@ static void go_scanner(void)
 static void go_usb(void)
 {
     s_screen = UI_USB;
+    s_usb_confirm = 0;
     if (!usb_msc_start()) {
         redraw_usb();
         set_status(usb_msc_diag());
@@ -154,6 +171,40 @@ static void go_usb(void)
     }
     redraw_usb();
     set_status(usb_msc_is_mounted() ? "USB: смонтирован" : "USB: ожидание ПК");
+}
+
+static void fmt_size(char *dst, size_t n, uint32_t bytes)
+{
+    if (bytes >= 1024u * 1024u) {
+        uint32_t mb10 = (bytes * 10u) / (1024u * 1024u);
+        snprintf(dst, n, "%lu.%lu МБ", (unsigned long)(mb10 / 10u), (unsigned long)(mb10 % 10u));
+    } else {
+        snprintf(dst, n, "%lu КБ", (unsigned long)(bytes / 1024u));
+    }
+}
+
+static void redraw_usb_confirm(void)
+{
+    ili9341_fill(COLOR_BLACK);
+    draw_header("Форматирование");
+    ili9341_draw_str(16, 60, "Стереть все данные?", COLOR_WHITE, COLOR_BLACK, 2);
+    ili9341_draw_str(16, 96, "Том будет пустым.", COLOR_ORANGE, COLOR_BLACK, 1);
+    draw_button(&s_btn_yes, COLOR_RED, COLOR_WHITE);
+    draw_button(&s_btn_no, COLOR_DKGRAY, COLOR_WHITE);
+    set_status("Подтвердите");
+}
+
+static void do_usb_format(void)
+{
+    set_status("Форматирование...");
+    ili9341_fill_rect(10, 100, 300, 24, COLOR_BLACK);
+    ili9341_draw_str(16, 104, "Подождите...", COLOR_YELLOW, COLOR_BLACK, 1);
+    led_blink(1);
+    bool ok = usb_msc_format_disk();
+    s_usb_confirm = 0;
+    redraw_usb();
+    set_status(ok ? "Формат OK — переподключите USB" : "Ошибка формата");
+    led_blink(ok ? 2 : 4);
 }
 
 static void redraw_home(void)
@@ -204,21 +255,81 @@ static void redraw_scanner(void)
     refresh_scanner_status();
 }
 
+static void draw_usb_space_lines(const storage_msc_space_t *sp)
+{
+    char line[48];
+    char sz[24];
+
+    /* заливка только после готовых строк — без «чёрного окна» на время чтения FAT */
+    ili9341_fill_rect(16, 80, 280, 36, COLOR_BLACK);
+    if (sp && sp->ok) {
+        fmt_size(sz, sizeof(sz), sp->total_bytes);
+        snprintf(line, sizeof(line), "Том:  %s", sz);
+        ili9341_draw_str(16, 80, line, COLOR_CYAN, COLOR_BLACK, 1);
+        fmt_size(sz, sizeof(sz), sp->free_bytes);
+        snprintf(line, sizeof(line), "Своб: %s", sz);
+        ili9341_draw_str(16, 98, line, COLOR_GREEN, COLOR_BLACK, 1);
+    } else {
+        ili9341_draw_str(16, 80, "Том:  нет FAT", COLOR_ORANGE, COLOR_BLACK, 1);
+        ili9341_draw_str(16, 98, "Своб: —", COLOR_GRAY, COLOR_BLACK, 1);
+    }
+}
+
+static void refresh_usb_stats(bool force)
+{
+    storage_msc_space_t sp;
+    bool ok = storage_msc_get_space(&sp) && sp.ok;
+    uint8_t mounted = usb_msc_is_mounted() ? 1u : 0u;
+
+    bool space_changed = force
+        || (ok != (bool)s_usb_space_ok)
+        || (ok && (sp.total_bytes != s_usb_total_cached || sp.free_bytes != s_usb_free_cached));
+
+    if (space_changed) {
+        s_usb_space_ok = ok ? 1u : 0u;
+        s_usb_total_cached = ok ? sp.total_bytes : 0;
+        s_usb_free_cached = ok ? sp.free_bytes : 0;
+        draw_usb_space_lines(ok ? &sp : NULL);
+    }
+
+    if (force || mounted != s_usb_mounted_cached) {
+        s_usb_mounted_cached = mounted;
+        set_status(mounted ? "USB: смонтирован" : "USB: ожидание ПК");
+    }
+}
+
 static void redraw_usb(void)
 {
+    if (s_usb_confirm) {
+        redraw_usb_confirm();
+        return;
+    }
+
     ili9341_fill(COLOR_BLACK);
     draw_header("USB-накопитель");
-    uint32_t id = w25q_jedec_id();
+
     char line[48];
-    snprintf(line, sizeof(line), "JEDEC %06lX", (unsigned long)(id & 0xFFFFFFu));
-    ili9341_draw_str(16, 50, line, COLOR_YELLOW, COLOR_BLACK, 1);
-    ili9341_draw_str(16, 68, "Объём: 16 МБ (W25Q128)", COLOR_WHITE, COLOR_BLACK, 1);
-    ili9341_draw_str(16, 86, "RS485 отключён", COLOR_ORANGE, COLOR_BLACK, 1);
-    ili9341_draw_str(16, 104, "Кабель в USB платы!", COLOR_CYAN, COLOR_BLACK, 1);
-    ili9341_draw_str(16, 122, "(не UART-адаптер)", COLOR_GRAY, COLOR_BLACK, 1);
-    ili9341_draw_str(16, 140, usb_msc_diag(), COLOR_YELLOW, COLOR_BLACK, 1);
-    draw_button(&s_btn_back, COLOR_DKGRAY, COLOR_WHITE);
-    set_status(w25q_is_present() ? "старт MSC..." : "Нет flash");
+    char sz[24];
+    uint32_t flash_total = (uint32_t)W25Q_FLASH_SIZE;
+
+    snprintf(line, sizeof(line), "JEDEC %06lX", (unsigned long)(w25q_jedec_id() & 0xFFFFFFu));
+    ili9341_draw_str(16, 44, line, COLOR_YELLOW, COLOR_BLACK, 1);
+
+    fmt_size(sz, sizeof(sz), flash_total);
+    snprintf(line, sizeof(line), "Флеш: %s", sz);
+    ili9341_draw_str(16, 62, line, COLOR_WHITE, COLOR_BLACK, 1);
+
+    s_usb_space_ok = 0;
+    s_usb_total_cached = 0;
+    s_usb_free_cached = 0;
+    s_usb_mounted_cached = 0xFFu; /* force status update */
+    refresh_usb_stats(true);
+
+    ili9341_draw_str(16, 118, "Кабель в USB платы", COLOR_GRAY, COLOR_BLACK, 1);
+    ili9341_draw_str(16, 134, usb_msc_diag(), COLOR_YELLOW, COLOR_BLACK, 1);
+
+    draw_button(&s_btn_usb_fmt, COLOR_ORANGE, COLOR_BLACK);
+    draw_button(&s_btn_usb_back, COLOR_DKGRAY, COLOR_WHITE);
 }
 
 static void do_scan_i2c(void)
@@ -284,8 +395,15 @@ static void handle_key(void)
                 } else {
                     go_usb();
                 }
-            } else if (s_screen == UI_SNIFFER || s_screen == UI_USB) {
+            } else if (s_screen == UI_SNIFFER) {
                 go_home();
+            } else if (s_screen == UI_USB) {
+                if (s_usb_confirm) {
+                    s_usb_confirm = 0;
+                    redraw_usb();
+                } else {
+                    go_home();
+                }
             } else if (s_screen == UI_SCANNER) {
                 if (s_key_action == 0) {
                     do_scan_i2c();
@@ -340,7 +458,19 @@ static void handle_touch(uint16_t x, uint16_t y)
     }
 
     if (s_screen == UI_USB) {
-        if (hit(&s_btn_back, x, y)) {
+        if (s_usb_confirm) {
+            if (hit(&s_btn_yes, x, y)) {
+                do_usb_format();
+            } else if (hit(&s_btn_no, x, y)) {
+                s_usb_confirm = 0;
+                redraw_usb();
+            }
+            return;
+        }
+        if (hit(&s_btn_usb_fmt, x, y)) {
+            s_usb_confirm = 1;
+            redraw_usb_confirm();
+        } else if (hit(&s_btn_usb_back, x, y)) {
             go_home();
         }
         return;
@@ -372,6 +502,7 @@ bool ui_init(void)
 
     s_screen = UI_HOME;
     s_home_sel = 0;
+    s_usb_confirm = 0;
     s_last_touch_ms = 0;
     s_last_status_ms = 0;
     s_last_key_ms = 0;
@@ -392,11 +523,9 @@ void ui_poll(void)
 
     if (s_screen == UI_USB) {
         usb_msc_poll();
-        if (now - s_last_status_ms > 1000) {
+        if (now - s_last_status_ms > 2500 && !s_usb_confirm && usb_msc_is_active()) {
             s_last_status_ms = now;
-            if (usb_msc_is_active()) {
-                set_status(usb_msc_is_mounted() ? "USB: смонтирован" : "USB: ожидание ПК");
-            }
+            refresh_usb_stats(false);
         }
     }
 

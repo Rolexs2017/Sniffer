@@ -242,6 +242,24 @@ uint32_t usb_msc_jedec(void)
     return w25q_jedec_id();
 }
 
+bool usb_msc_format_disk(void)
+{
+    if (!w25q_is_present()) {
+        return false;
+    }
+    if (s_active) {
+        tud_disconnect();
+        HAL_Delay(80);
+    }
+    bool ok = storage_msc_format();
+    if (s_active) {
+        blackpill_vbus_sense_off();
+        HAL_Delay(20);
+        tud_connect();
+    }
+    return ok;
+}
+
 void tud_mount_cb(void)
 {
     s_mounted = 1;

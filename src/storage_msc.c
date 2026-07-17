@@ -280,18 +280,20 @@ bool storage_msc_ensure_fat16(void)
     if (mbr_looks_valid()) {
         return true;
     }
+    return storage_msc_format();
+}
 
+bool storage_msc_format(void)
+{
     uint32_t total = storage_msc_block_count();
     if (total <= PART_START_LBA + 256u) {
         return false;
     }
     uint32_t part_sectors = total - PART_START_LBA;
 
-    /* очистить MBR + начало раздела (старый мусор) */
     if (!write_zero_sectors(0, 8)) {
         return false;
     }
-
     if (!write_mbr(part_sectors)) {
         return false;
     }
@@ -299,4 +301,123 @@ bool storage_msc_ensure_fat16(void)
         return false;
     }
     return mbr_looks_valid();
+}
+
+static uint16_t get_u16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t get_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+bool storage_msc_get_space(storage_msc_space_t *out)
+{
+    if (!out) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+
+    uint8_t m[STORAGE_MSC_BLOCK_SIZE];
+    if (!storage_msc_read(0, m, 1) || m[510] != 0x55 || m[511] != 0xAA) {
+        return false;
+    }
+
+    uint32_t boot_lba = 0;
+    uint8_t ptype = m[450];
+    if (ptype == 0x0E || ptype == 0x06 || ptype == 0x04 || ptype == 0x0B || ptype == 0x0C) {
+        boot_lba = get_u32(&m[454]);
+    } else if (m[54] == 'F' && m[55] == 'A') {
+        boot_lba = 0; /* superfloppy */
+    } else {
+        return false;
+    }
+
+    uint8_t b[STORAGE_MSC_BLOCK_SIZE];
+    if (!storage_msc_read(boot_lba, b, 1)) {
+        return false;
+    }
+    if (b[510] != 0x55 || b[511] != 0xAA) {
+        return false;
+    }
+
+    uint16_t bps = get_u16(&b[11]);
+    uint8_t spc = b[13];
+    uint16_t reserved = get_u16(&b[14]);
+    uint8_t nfats = b[16];
+    uint16_t root_ent = get_u16(&b[17]);
+    uint16_t fat_sec16 = get_u16(&b[22]);
+    uint32_t tot16 = get_u16(&b[19]);
+    uint32_t tot32 = get_u32(&b[32]);
+    uint32_t fat_sec32 = get_u32(&b[36]); /* FAT32 only if fat_sec16==0 */
+
+    if (bps != 512 || spc == 0 || nfats == 0) {
+        return false;
+    }
+
+    uint32_t vol_sec = tot16 ? tot16 : tot32;
+    uint32_t fat_sec = fat_sec16 ? fat_sec16 : fat_sec32;
+    if (vol_sec == 0 || fat_sec == 0) {
+        return false;
+    }
+
+    uint32_t root_sec = ((uint32_t)root_ent * 32u + (bps - 1u)) / bps;
+    uint32_t data_start = (uint32_t)reserved + (uint32_t)nfats * fat_sec + root_sec;
+    if (data_start >= vol_sec) {
+        return false;
+    }
+    uint32_t data_sec = vol_sec - data_start;
+    uint32_t clusters = data_sec / spc;
+    if (clusters < 2) {
+        return false;
+    }
+
+    uint32_t fat1 = boot_lba + reserved;
+    uint32_t free_cl = 0;
+    uint32_t max_cl = clusters + 1u; /* last valid cluster index */
+    bool is_fat32 = (fat_sec16 == 0);
+
+    if (is_fat32) {
+        for (uint32_t s = 0; s < fat_sec; s++) {
+            uint8_t fs[STORAGE_MSC_BLOCK_SIZE];
+            if (!storage_msc_read(fat1 + s, fs, 1)) {
+                return false;
+            }
+            for (uint32_t i = 0; i < bps; i += 4) {
+                uint32_t cl = (s * (bps / 4u)) + (i / 4u);
+                if (cl < 2u || cl > max_cl) {
+                    continue;
+                }
+                uint32_t e = get_u32(&fs[i]) & 0x0FFFFFFFu;
+                if (e == 0) {
+                    free_cl++;
+                }
+            }
+        }
+    } else {
+        for (uint32_t s = 0; s < fat_sec; s++) {
+            uint8_t fs[STORAGE_MSC_BLOCK_SIZE];
+            if (!storage_msc_read(fat1 + s, fs, 1)) {
+                return false;
+            }
+            for (uint32_t i = 0; i < bps; i += 2) {
+                uint32_t cl = (s * (bps / 2u)) + (i / 2u);
+                if (cl < 2u || cl > max_cl) {
+                    continue;
+                }
+                uint16_t e = get_u16(&fs[i]);
+                if (e == 0) {
+                    free_cl++;
+                }
+            }
+        }
+    }
+
+    out->total_bytes = clusters * (uint32_t)spc * bps;
+    out->free_bytes = free_cl * (uint32_t)spc * bps;
+    out->ok = true;
+    return true;
 }
