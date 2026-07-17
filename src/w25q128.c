@@ -70,8 +70,10 @@ bool w25q_init(void)
     HAL_Delay(1);
 
     uint32_t id = w25q_jedec_id();
-    /* Winbond W25Q128: EF 40 18 */
-    s_ok = ((id & 0xFFFF00u) == 0xEF4000u) || ((id >> 16) == 0xEFu);
+    /* Winbond W25Q128: EF4018; также другие JEDEC ≠ 0/FFFFFF */
+    s_ok = (id != 0u) && (id != 0x00FFFFFFu) && (id != 0xFFFFFFFFu) &&
+           (((id & 0xFFFF00u) == 0xEF4000u) || ((id >> 16) == 0xEFu) ||
+            ((id & 0xFF0000u) != 0u));
     return s_ok;
 }
 

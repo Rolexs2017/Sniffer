@@ -17,6 +17,7 @@ void usb_msc_poll(void);
 bool usb_msc_is_active(void);
 bool usb_msc_is_mounted(void);
 uint32_t usb_msc_jedec(void);
+const char *usb_msc_diag(void);
 
 #ifdef __cplusplus
 }

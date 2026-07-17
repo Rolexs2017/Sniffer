@@ -28,6 +28,9 @@ LIBJSON = {
 }
 
 libdeps = Path(env["PROJECT_LIBDEPS_DIR"]) / env["PIOENV"]
+inc = str((Path(env["PROJECT_DIR"]) / "include").resolve()).replace("\\", "/")
+LIBJSON["build"]["flags"].append("-I" + inc)
+
 if libdeps.exists():
     for p in libdeps.iterdir():
         if not p.is_dir():

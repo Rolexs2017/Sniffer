@@ -147,16 +147,13 @@ static void go_scanner(void)
 static void go_usb(void)
 {
     s_screen = UI_USB;
-    redraw_usb();
-    if (!w25q_is_present()) {
-        set_status("Нет W25Q128");
-        return;
-    }
     if (!usb_msc_start()) {
-        set_status("USB MSC ошибка");
+        redraw_usb();
+        set_status(usb_msc_diag());
         return;
     }
-    set_status("Подключите USB кабель");
+    redraw_usb();
+    set_status(usb_msc_is_mounted() ? "USB: смонтирован" : "USB: ожидание ПК");
 }
 
 static void redraw_home(void)
@@ -214,10 +211,12 @@ static void redraw_usb(void)
     uint32_t id = w25q_jedec_id();
     char line[48];
     snprintf(line, sizeof(line), "JEDEC %06lX", (unsigned long)(id & 0xFFFFFFu));
-    ili9341_draw_str(16, 56, line, COLOR_YELLOW, COLOR_BLACK, 1);
-    ili9341_draw_str(16, 76, "Объём: 16 МБ (W25Q128)", COLOR_WHITE, COLOR_BLACK, 1);
-    ili9341_draw_str(16, 96, "RS485 отключён", COLOR_ORANGE, COLOR_BLACK, 1);
-    ili9341_draw_str(16, 116, "Диск: SNIFFER (FAT16)", COLOR_CYAN, COLOR_BLACK, 1);
+    ili9341_draw_str(16, 50, line, COLOR_YELLOW, COLOR_BLACK, 1);
+    ili9341_draw_str(16, 68, "Объём: 16 МБ (W25Q128)", COLOR_WHITE, COLOR_BLACK, 1);
+    ili9341_draw_str(16, 86, "RS485 отключён", COLOR_ORANGE, COLOR_BLACK, 1);
+    ili9341_draw_str(16, 104, "Кабель в USB платы!", COLOR_CYAN, COLOR_BLACK, 1);
+    ili9341_draw_str(16, 122, "(не UART-адаптер)", COLOR_GRAY, COLOR_BLACK, 1);
+    ili9341_draw_str(16, 140, usb_msc_diag(), COLOR_YELLOW, COLOR_BLACK, 1);
     draw_button(&s_btn_back, COLOR_DKGRAY, COLOR_WHITE);
     set_status(w25q_is_present() ? "старт MSC..." : "Нет flash");
 }

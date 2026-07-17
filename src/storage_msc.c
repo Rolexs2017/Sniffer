@@ -1,5 +1,6 @@
 /**
  * @file storage_msc.c
+ * @brief Блоки 512 B на W25Q + MBR + FAT16 (разметка до USB connect).
  */
 #include "storage_msc.h"
 #include "w25q128.h"
@@ -8,6 +9,9 @@
 static uint8_t s_sector_buf[W25Q_SECTOR_SIZE];
 static int32_t s_cached_erase = -1;
 static uint8_t s_dirty;
+
+/* Раздел начинается с LBA 64 — привычно для Windows */
+#define PART_START_LBA   64u
 
 uint32_t storage_msc_block_count(void)
 {
@@ -104,106 +108,195 @@ static void put_u32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
-bool storage_msc_ensure_fat16(void)
+static bool write_zero_sectors(uint32_t lba, uint32_t count)
 {
-    uint8_t bpb[STORAGE_MSC_BLOCK_SIZE];
-    if (!storage_msc_read(0, bpb, 1)) {
+    if (count == 0) {
+        return true;
+    }
+    uint8_t z[STORAGE_MSC_BLOCK_SIZE];
+    memset(z, 0, sizeof(z));
+    for (uint32_t i = 0; i < count; i++) {
+        if (!storage_msc_write(lba + i, z, 1)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool fat16_looks_valid(uint32_t boot_lba)
+{
+    uint8_t b[STORAGE_MSC_BLOCK_SIZE];
+    if (!storage_msc_read(boot_lba, b, 1)) {
         return false;
     }
-    if (bpb[510] == 0x55 && bpb[511] == 0xAA &&
-        (bpb[82] == 'F' || bpb[54] == 'F')) {
-        return true; /* уже есть FAT */
+    if (b[510] != 0x55 || b[511] != 0xAA) {
+        return false;
     }
+    /* bytes/sec == 512, FAT16 string */
+    if (b[11] != 0x00 || b[12] != 0x02) {
+        return false;
+    }
+    if (!(b[54] == 'F' && b[55] == 'A' && b[56] == 'T')) {
+        return false;
+    }
+    return true;
+}
 
-    const uint32_t total_sec = storage_msc_block_count(); /* 32768 */
+static bool mbr_looks_valid(void)
+{
+    uint8_t m[STORAGE_MSC_BLOCK_SIZE];
+    if (!storage_msc_read(0, m, 1)) {
+        return false;
+    }
+    if (m[510] != 0x55 || m[511] != 0xAA) {
+        return false;
+    }
+    /* partition 0: bootable optional, type FAT16 LBA 0x0E or 0x06 */
+    uint8_t ptype = m[450];
+    if (ptype != 0x0E && ptype != 0x06 && ptype != 0x04) {
+        return false;
+    }
+    uint32_t start = (uint32_t)m[454] | ((uint32_t)m[455] << 8) |
+                     ((uint32_t)m[456] << 16) | ((uint32_t)m[457] << 24);
+    return start == PART_START_LBA && fat16_looks_valid(start);
+}
+
+static bool write_mbr(uint32_t part_sectors)
+{
+    uint8_t m[STORAGE_MSC_BLOCK_SIZE];
+    memset(m, 0, sizeof(m));
+
+    /* Partition 0 @ 446 */
+    m[446] = 0x00;          /* not bootable */
+    m[447] = 0x01;          /* CHS start dummy */
+    m[448] = 0x01;
+    m[449] = 0x00;
+    m[450] = 0x0E;          /* FAT16 LBA */
+    m[451] = 0xFE;          /* CHS end dummy */
+    m[452] = 0xFF;
+    m[453] = 0xFF;
+    put_u32(&m[454], PART_START_LBA);
+    put_u32(&m[458], part_sectors);
+
+    m[510] = 0x55;
+    m[511] = 0xAA;
+    return storage_msc_write(0, m, 1);
+}
+
+static bool write_fat16_volume(uint32_t boot_lba, uint32_t vol_sectors)
+{
     const uint16_t reserved = 1;
     const uint8_t  num_fats = 2;
     const uint16_t root_ent = 512;
-    const uint16_t spc = 8; /* 4 KB — размер erase W25Q */
+    const uint16_t spc = 8; /* 4 KB cluster = erase page */
     const uint16_t root_sec = (uint16_t)((root_ent * 32u + 511u) / 512u);
 
     uint16_t fat_sec = 32;
-    for (int pass = 0; pass < 6; pass++) {
+    for (int pass = 0; pass < 8; pass++) {
         uint32_t data_start = (uint32_t)reserved + (uint32_t)num_fats * fat_sec + root_sec;
-        if (data_start >= total_sec) {
+        if (data_start >= vol_sectors) {
             return false;
         }
-        uint32_t clusters = (total_sec - data_start) / spc;
+        uint32_t clusters = (vol_sectors - data_start) / spc;
+        if (clusters < 0xFF5u) {
+            /* FAT16 needs >= 4085 clusters ideally; smaller still mounts as FAT12/16 */
+        }
         uint16_t need = (uint16_t)(((clusters + 2u) * 2u + 511u) / 512u);
+        if (need < 1) {
+            need = 1;
+        }
         if (need == fat_sec) {
             break;
         }
         fat_sec = need;
     }
 
+    uint8_t bpb[STORAGE_MSC_BLOCK_SIZE];
     memset(bpb, 0, sizeof(bpb));
     bpb[0] = 0xEB;
     bpb[1] = 0x3C;
     bpb[2] = 0x90;
     memcpy(&bpb[3], "MSDOS5.0", 8);
-    put_u16(&bpb[11], 512);          /* bytes/sec */
+    put_u16(&bpb[11], 512);
     bpb[13] = (uint8_t)spc;
     put_u16(&bpb[14], reserved);
     bpb[16] = num_fats;
     put_u16(&bpb[17], root_ent);
-    put_u16(&bpb[19], (uint16_t)total_sec); /* <65536 */
-    bpb[21] = 0xF8;
+    if (vol_sectors < 0x10000u) {
+        put_u16(&bpb[19], (uint16_t)vol_sectors);
+        put_u32(&bpb[32], 0);
+    } else {
+        put_u16(&bpb[19], 0);
+        put_u32(&bpb[32], vol_sectors);
+    }
+    bpb[21] = 0xF0; /* removable */
     put_u16(&bpb[22], fat_sec);
-    put_u16(&bpb[24], 63);
-    put_u16(&bpb[26], 255);
-    put_u32(&bpb[28], 0);
-    put_u32(&bpb[32], 0);
-    bpb[36] = 0x80;
+    put_u16(&bpb[24], 32);  /* sectors/track */
+    put_u16(&bpb[26], 64);  /* heads */
+    put_u32(&bpb[28], PART_START_LBA); /* hidden sectors */
+    bpb[36] = 0x00; /* drive number for removable */
     bpb[38] = 0x29;
-    put_u32(&bpb[39], 0x534E4946u); /* serial */
+    put_u32(&bpb[39], 0x534E4946u);
     memcpy(&bpb[43], "SNIFFER    ", 11);
     memcpy(&bpb[54], "FAT16   ", 8);
     bpb[510] = 0x55;
     bpb[511] = 0xAA;
 
-    if (!storage_msc_write(0, bpb, 1)) {
+    if (!storage_msc_write(boot_lba, bpb, 1)) {
         return false;
     }
 
-    /* FAT tables */
     uint8_t fat[STORAGE_MSC_BLOCK_SIZE];
-    memset(fat, 0, sizeof(fat));
-    fat[0] = 0xF8;
-    fat[1] = 0xFF;
-    fat[2] = 0xFF;
-    fat[3] = 0xFF;
+    uint32_t fat1 = boot_lba + reserved;
+    uint32_t fat2 = fat1 + fat_sec;
 
-    uint32_t fat1 = reserved;
-    uint32_t fat2 = reserved + fat_sec;
     for (uint16_t s = 0; s < fat_sec; s++) {
+        memset(fat, 0, sizeof(fat));
         if (s == 0) {
-            if (!storage_msc_write(fat1 + s, fat, 1) ||
-                !storage_msc_write(fat2 + s, fat, 1)) {
-                return false;
-            }
-        } else {
-            memset(fat, 0, sizeof(fat));
-            if (!storage_msc_write(fat1 + s, fat, 1) ||
-                !storage_msc_write(fat2 + s, fat, 1)) {
-                return false;
-            }
+            fat[0] = 0xF0;
+            fat[1] = 0xFF;
+            fat[2] = 0xFF;
+            fat[3] = 0xFF;
         }
-    }
-
-    /* Root: volume label */
-    uint8_t root[STORAGE_MSC_BLOCK_SIZE];
-    memset(root, 0, sizeof(root));
-    memcpy(&root[0], "SNIFFER    ", 11);
-    root[11] = 0x08; /* ATTR_VOLUME_ID */
-    uint32_t root_lba = reserved + (uint32_t)num_fats * fat_sec;
-    if (!storage_msc_write(root_lba, root, 1)) {
-        return false;
-    }
-    memset(root, 0, sizeof(root));
-    for (uint16_t s = 1; s < root_sec; s++) {
-        if (!storage_msc_write(root_lba + s, root, 1)) {
+        if (!storage_msc_write(fat1 + s, fat, 1) ||
+            !storage_msc_write(fat2 + s, fat, 1)) {
             return false;
         }
     }
-    return true;
+
+    uint32_t root_lba = fat2 + fat_sec;
+    uint8_t root[STORAGE_MSC_BLOCK_SIZE];
+    memset(root, 0, sizeof(root));
+    memcpy(&root[0], "SNIFFER    ", 11);
+    root[11] = 0x08;
+    if (!storage_msc_write(root_lba, root, 1)) {
+        return false;
+    }
+    return write_zero_sectors(root_lba + 1, root_sec > 1 ? (uint32_t)(root_sec - 1) : 0);
+}
+
+bool storage_msc_ensure_fat16(void)
+{
+    if (mbr_looks_valid()) {
+        return true;
+    }
+
+    uint32_t total = storage_msc_block_count();
+    if (total <= PART_START_LBA + 256u) {
+        return false;
+    }
+    uint32_t part_sectors = total - PART_START_LBA;
+
+    /* очистить MBR + начало раздела (старый мусор) */
+    if (!write_zero_sectors(0, 8)) {
+        return false;
+    }
+
+    if (!write_mbr(part_sectors)) {
+        return false;
+    }
+    if (!write_fat16_volume(PART_START_LBA, part_sectors)) {
+        return false;
+    }
+    return mbr_looks_valid();
 }

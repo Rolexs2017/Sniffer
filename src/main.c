@@ -60,7 +60,8 @@ void SystemClock_Config(void)
     RCC_ClkInitTypeDef clk = {0};
 
     __HAL_RCC_PWR_CLK_ENABLE();
-    __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+    /* TinyUSB BlackPill: SCALE2 + 84 MHz — стабильный USB 48 МГц */
+    __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE2);
 
     osc.OscillatorType = RCC_OSCILLATORTYPE_HSE;
     osc.HSEState = RCC_HSE_ON;
@@ -68,18 +69,15 @@ void SystemClock_Config(void)
     osc.PLL.PLLSource = RCC_PLLSOURCE_HSE;
 
 #if defined(HSE_8MHZ) || (HSE_VALUE == 8000000U)
-    /* 8 MHz → VCO 192 → SYSCLK 96, USB 48 (PLLQ=4) */
+    /* 8 MHz → VCO 336 → SYSCLK 84, USB 48 (PLLQ=7) */
     osc.PLL.PLLM = 8;
-    osc.PLL.PLLN = 192;
-    osc.PLL.PLLP = RCC_PLLP_DIV2;
-    osc.PLL.PLLQ = 4;
 #else
-    /* 25 MHz → VCO 192 → SYSCLK 96, USB 48 */
+    /* 25 MHz → VCO 336 → SYSCLK 84, USB 48 (как TinyUSB stm32f411blackpill) */
     osc.PLL.PLLM = 25;
-    osc.PLL.PLLN = 192;
-    osc.PLL.PLLP = RCC_PLLP_DIV2;
-    osc.PLL.PLLQ = 4;
 #endif
+    osc.PLL.PLLN = 336;
+    osc.PLL.PLLP = RCC_PLLP_DIV4;
+    osc.PLL.PLLQ = 7;
 
     if (HAL_RCC_OscConfig(&osc) != HAL_OK) {
         Error_Handler();
@@ -89,11 +87,12 @@ void SystemClock_Config(void)
                     RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
     clk.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
     clk.AHBCLKDivider = RCC_SYSCLK_DIV1;
-    clk.APB1CLKDivider = RCC_HCLK_DIV2; /* 48 MHz */
-    clk.APB2CLKDivider = RCC_HCLK_DIV1; /* 96 MHz */
-    if (HAL_RCC_ClockConfig(&clk, FLASH_LATENCY_3) != HAL_OK) {
+    clk.APB1CLKDivider = RCC_HCLK_DIV2; /* 42 MHz */
+    clk.APB2CLKDivider = RCC_HCLK_DIV1; /* 84 MHz */
+    if (HAL_RCC_ClockConfig(&clk, FLASH_LATENCY_2) != HAL_OK) {
         Error_Handler();
     }
+    SystemCoreClockUpdate();
 }
 
 static void MX_GPIO_Init(void)
@@ -117,6 +116,11 @@ static void MX_GPIO_Init(void)
     gpio.Mode = GPIO_MODE_INPUT;
     gpio.Pull = GPIO_PULLUP;
     HAL_GPIO_Init(SNIFF_KEY_PORT, &gpio);
+
+    /* Выходы: RS485 DE, W25Q CS, MCP2515 CS */
+    gpio.Mode = GPIO_MODE_OUTPUT_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_HIGH;
 
     /* RS485 DE PB2 — listen */
     gpio.Pin = SNIFF_RS485_DE_PIN;
@@ -244,7 +248,7 @@ static void MX_SPI1_Init(void)
     hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
     hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
     hspi1.Init.NSS = SPI_NSS_SOFT;
-    hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_8; /* ~12 MHz @ 96 MHz APB2 */
+    hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_8; /* ~10.5 MHz @ 84 MHz APB2 */
     hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
     hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
     hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
