@@ -5,14 +5,12 @@
 #include "main.h"
 #include "sniff_app.h"
 #include "sniffer_config.h"
-#include "host_link.h"
 #include "w25q128.h"
 #include "ui.h"
 #include "usb_msc.h"
 
 SPI_HandleTypeDef  hspi1;
 SPI_HandleTypeDef  hspi3;
-UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 UART_HandleTypeDef huart6;
 
@@ -20,7 +18,6 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_SPI1_Init(void);
 static void MX_SPI3_Init(void);
-static void MX_USART1_Init(void);
 static void MX_USART2_Init(void);
 static void MX_USART6_Init(void);
 
@@ -31,7 +28,6 @@ int main(void)
     MX_GPIO_Init();
     MX_SPI1_Init();
     MX_SPI3_Init();
-    MX_USART1_Init();
     MX_USART2_Init();
     MX_USART6_Init();
 
@@ -40,7 +36,6 @@ int main(void)
     (void)ui_init();
     HAL_Delay(100);
 
-    host_link_init();
     sniff_app_init();
 
     while (1) {
@@ -178,21 +173,6 @@ static void MX_GPIO_Init(void)
     HAL_NVIC_EnableIRQ(EXTI1_IRQn); /* MCP INT */
     HAL_NVIC_SetPriority(EXTI9_5_IRQn, 2, 0);
     HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
-}
-
-static void MX_USART1_Init(void)
-{
-    huart1.Instance = USART1;
-    huart1.Init.BaudRate = 115200;
-    huart1.Init.WordLength = UART_WORDLENGTH_8B;
-    huart1.Init.StopBits = UART_STOPBITS_1;
-    huart1.Init.Parity = UART_PARITY_NONE;
-    huart1.Init.Mode = UART_MODE_TX_RX;
-    huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-    huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-    if (HAL_UART_Init(&huart1) != HAL_OK) {
-        Error_Handler();
-    }
 }
 
 static void MX_USART2_Init(void)

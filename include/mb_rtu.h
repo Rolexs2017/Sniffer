@@ -31,6 +31,9 @@ void mb_rtu_reset(void);
 uint16_t mb_rtu_crc16(const uint8_t *data, uint16_t len);
 bool mb_rtu_classify(const uint8_t *data, uint16_t len, mb_frame_info_t *out);
 
+/** Короткое имя FC (например "RD_H", "WR_S") или "FCxx". */
+const char *mb_rtu_fc_name(uint8_t fc);
+
 #ifdef __cplusplus
 }
 #endif

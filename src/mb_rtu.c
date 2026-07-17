@@ -4,6 +4,7 @@
  */
 #include "mb_rtu.h"
 #include "stm32f4xx_hal.h"
+#include <stdio.h>
 
 static uint8_t  s_have_req;
 static uint8_t  s_req_addr;
@@ -139,4 +140,25 @@ bool mb_rtu_classify(const uint8_t *data, uint16_t len, mb_frame_info_t *out)
 
     out->dir = MB_DIR_UNK;
     return true;
+}
+
+const char *mb_rtu_fc_name(uint8_t fc)
+{
+    static char s_unk[8];
+    uint8_t base = (uint8_t)(fc & 0x7Fu);
+    switch (base) {
+    case 0x01: return (fc & 0x80u) ? "EX_Coil" : "RD_Coil";
+    case 0x02: return (fc & 0x80u) ? "EX_DI"   : "RD_DI";
+    case 0x03: return (fc & 0x80u) ? "EX_Hld"  : "RD_Hld";
+    case 0x04: return (fc & 0x80u) ? "EX_In"   : "RD_In";
+    case 0x05: return (fc & 0x80u) ? "EX_W1c"  : "WR_Coil";
+    case 0x06: return (fc & 0x80u) ? "EX_W1r"  : "WR_Reg";
+    case 0x0F: return (fc & 0x80u) ? "EX_WNc"  : "WR_NCoil";
+    case 0x10: return (fc & 0x80u) ? "EX_WNr"  : "WR_NReg";
+    case 0x08: return "Diag";
+    case 0x11: return "Id";
+    default:
+        snprintf(s_unk, sizeof(s_unk), "FC%02X", fc);
+        return s_unk;
+    }
 }

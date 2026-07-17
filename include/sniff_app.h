@@ -15,12 +15,6 @@ extern "C" {
 void sniff_app_init(void);
 void sniff_app_poll(void);
 
-/* CDC RX bytes from USB */
-void sniff_app_on_usb_rx(const uint8_t *data, uint32_t len);
-
-/* Host TX (USART1) */
-void sniff_app_usb_tx(const uint8_t *data, uint16_t len);
-
 uint8_t sniff_app_channels(void);
 void sniff_app_set_channels(uint8_t channels);
 void sniff_app_uart_restart(void);

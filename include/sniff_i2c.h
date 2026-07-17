@@ -11,6 +11,11 @@
 extern "C" {
 #endif
 
+/* Доп. флаги поверх FP_I2C_FLAG_READ / NACK */
+#define SNIFF_I2C_EV_START   (1u << 2)
+#define SNIFF_I2C_EV_STOP    (1u << 3)
+#define SNIFF_I2C_EV_ADDR_ACK (1u << 4) /* адрес подтверждён (не NACK) */
+
 bool sniff_i2c_init(void);
 void sniff_i2c_enable(bool on);
 void sniff_i2c_poll(void);
@@ -23,9 +28,13 @@ void sniff_i2c_on_sda_edge(bool sda_now, bool scl_high);
 void sniff_i2c_pins_to_idle(void);
 void sniff_i2c_pins_to_exti(void);
 
-/* UI hook: вызывается из sniff_i2c_poll (не из EXTI) */
+/**
+ * UI hook: START…STOP кадр.
+ * @param scl_khz оценка частоты SCL (0 если неизвестна)
+ */
 typedef void (*sniff_i2c_frame_fn)(uint8_t addr, bool is_read,
-                                   const uint8_t *data, uint16_t len, uint8_t flags);
+                                   const uint8_t *data, uint16_t len, uint8_t flags,
+                                   uint16_t scl_khz);
 void sniff_i2c_set_frame_hook(sniff_i2c_frame_fn fn);
 
 #ifdef __cplusplus

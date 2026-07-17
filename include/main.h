@@ -12,7 +12,6 @@ extern "C" {
 
 extern SPI_HandleTypeDef  hspi1; /* W25Q128 + MCP2515 */
 extern SPI_HandleTypeDef  hspi3; /* ILI9341 + XPT2046 */
-extern UART_HandleTypeDef huart1; /* host <-> PC */
 extern UART_HandleTypeDef huart2; /* USART sniffer */
 extern UART_HandleTypeDef huart6; /* RS485 sniffer */
 

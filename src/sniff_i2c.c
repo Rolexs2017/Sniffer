@@ -33,24 +33,59 @@ static uint8_t  s_flags;
 static bool     s_busy;
 static sniff_i2c_frame_fn s_frame_hook;
 
+static uint32_t s_start_cyc;
+static uint16_t s_scl_edges;
+static uint8_t  s_dwt_ok;
+
 #define I2C_RING_N  8u
 typedef struct {
-    uint8_t addr;
-    uint8_t flags;
-    uint8_t len;
-    uint8_t data[SNIFF_I2C_MAX_BYTES];
+    uint8_t  addr;
+    uint8_t  flags;
+    uint8_t  len;
+    uint16_t scl_khz;
+    uint8_t  data[SNIFF_I2C_MAX_BYTES];
 } i2c_ring_t;
 static i2c_ring_t s_ring[I2C_RING_N];
 static volatile uint8_t s_ring_w;
 static volatile uint8_t s_ring_r;
 static volatile uint8_t s_ring_n;
 
+static void dwt_init_once(void)
+{
+    if (s_dwt_ok) {
+        return;
+    }
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    s_dwt_ok = 1;
+}
+
 static uint8_t read_sda(void)
 {
     return (uint8_t)HAL_GPIO_ReadPin(SNIFF_I2C_SDA_PORT, SNIFF_I2C_SDA_PIN);
 }
 
-static void ring_push(uint8_t addr, uint8_t flags, const uint8_t *data, uint8_t len)
+static uint16_t calc_scl_khz(void)
+{
+    if (!s_dwt_ok || s_scl_edges < 8u) {
+        return 0;
+    }
+    uint32_t dt = DWT->CYCCNT - s_start_cyc;
+    if (dt < 100u) {
+        return 0;
+    }
+    /* edges ≈ SCL cycles; f = edges * SystemCoreClock / dt */
+    uint32_t hz = (uint32_t)(((uint64_t)s_scl_edges * (uint64_t)SystemCoreClock) / (uint64_t)dt);
+    uint32_t khz = hz / 1000u;
+    if (khz > 1000u) {
+        khz = 1000u;
+    }
+    return (uint16_t)khz;
+}
+
+static void ring_push(uint8_t addr, uint8_t flags, const uint8_t *data, uint8_t len,
+                      uint16_t scl_khz)
 {
     if (s_ring_n >= I2C_RING_N) {
         return; /* drop */
@@ -59,6 +94,7 @@ static void ring_push(uint8_t addr, uint8_t flags, const uint8_t *data, uint8_t 
     f->addr = addr;
     f->flags = flags;
     f->len = len;
+    f->scl_khz = scl_khz;
     if (len) {
         memcpy(f->data, data, len);
     }
@@ -68,21 +104,26 @@ static void ring_push(uint8_t addr, uint8_t flags, const uint8_t *data, uint8_t 
 
 static void emit_frame(void)
 {
-    if (s_len == 0) {
-        return;
-    }
     uint8_t flags = s_flags;
+    flags |= SNIFF_I2C_EV_START | SNIFF_I2C_EV_STOP;
     if (s_read) {
         flags |= FP_I2C_FLAG_READ;
     }
-
-    uint8_t out[1 + SNIFF_I2C_MAX_BYTES];
-    out[0] = s_addr;
-    if (s_len) {
-        memcpy(&out[1], s_buf, s_len);
+    if (!(flags & FP_I2C_FLAG_NACK)) {
+        flags |= SNIFF_I2C_EV_ADDR_ACK;
     }
-    (void)sniff_queue_push(FP_TYPE_I2C, flags, out, (uint16_t)(1u + s_len));
-    ring_push(s_addr, flags, s_buf, (uint8_t)s_len);
+
+    uint16_t khz = calc_scl_khz();
+
+    if (s_len > 0 || (flags & FP_I2C_FLAG_NACK)) {
+        uint8_t out[1 + SNIFF_I2C_MAX_BYTES];
+        out[0] = s_addr;
+        if (s_len) {
+            memcpy(&out[1], s_buf, s_len);
+        }
+        (void)sniff_queue_push(FP_TYPE_I2C, flags, out, (uint16_t)(1u + s_len));
+        ring_push(s_addr, flags, s_buf, (uint8_t)s_len, khz);
+    }
 }
 
 void sniff_i2c_set_frame_hook(sniff_i2c_frame_fn fn)
@@ -92,11 +133,13 @@ void sniff_i2c_set_frame_hook(sniff_i2c_frame_fn fn)
 
 bool sniff_i2c_init(void)
 {
+    dwt_init_once();
     s_st = I2C_IDLE;
     s_len = 0;
     s_bit = 0;
     s_busy = false;
     s_enabled = true;
+    s_scl_edges = 0;
     s_ring_w = s_ring_r = s_ring_n = 0;
     return true;
 }
@@ -113,12 +156,15 @@ void sniff_i2c_on_sda_edge(bool sda_now, bool scl_high)
     }
     /* START: SDA ↓ while SCL high */
     if (!sda_now) {
+        dwt_init_once();
         s_st = I2C_ADDR;
         s_bit = 0;
         s_shift = 0;
         s_len = 0;
         s_flags = 0;
         s_busy = true;
+        s_scl_edges = 0;
+        s_start_cyc = DWT->CYCCNT;
         return;
     }
     /* STOP: SDA ↑ while SCL high */
@@ -133,6 +179,9 @@ void sniff_i2c_on_scl_rise(void)
 {
     if (!s_enabled || !s_busy) {
         return;
+    }
+    if (s_scl_edges < 0xFFFEu) {
+        s_scl_edges++;
     }
     uint8_t sda = read_sda();
 
@@ -191,7 +240,7 @@ void sniff_i2c_poll(void)
         s_ring_n--;
         if (s_frame_hook) {
             bool is_read = (f.flags & FP_I2C_FLAG_READ) != 0;
-            s_frame_hook(f.addr, is_read, f.data, f.len, f.flags);
+            s_frame_hook(f.addr, is_read, f.data, f.len, f.flags, f.scl_khz);
         }
     }
 }

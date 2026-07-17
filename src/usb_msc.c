@@ -10,7 +10,6 @@
 #include "sniff_app.h"
 #include "sniffer_config.h"
 #include "main.h"
-#include "host_link.h"
 #include "tusb.h"
 #include <stdio.h>
 #include <string.h>
@@ -69,7 +68,7 @@ static void usb_gpio_init(void)
     gpio.Alternate = GPIO_AF10_OTG_FS;
     HAL_GPIO_Init(GPIOA, &gpio);
 
-    /* Как в TinyUSB family.c: PA9 VBUS input (у нас USART1 TX — отпустим на время MSC) */
+    /* TinyUSB family.c: PA9 как VBUS input (на BlackPill VBUS не разведён) */
     gpio.Pin = GPIO_PIN_9;
     gpio.Mode = GPIO_MODE_INPUT;
     gpio.Pull = GPIO_NOPULL;
@@ -84,8 +83,7 @@ static void usb_gpio_init(void)
 static void usb_gpio_deinit(void)
 {
     HAL_NVIC_DisableIRQ(OTG_FS_IRQn);
-    HAL_GPIO_DeInit(GPIOA, GPIO_PIN_11 | GPIO_PIN_12);
-    /* PA9 вернётся при restore USART1, если нужно — host_link живёт на USART1 */
+    HAL_GPIO_DeInit(GPIOA, GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_9);
     __HAL_RCC_USB_OTG_FS_CLK_DISABLE();
 }
 
@@ -118,12 +116,6 @@ bool usb_msc_start(void)
         return false;
     }
 
-    /* Временно освободить PA9 (USART1 TX) */
-    {
-        extern UART_HandleTypeDef huart1;
-        HAL_UART_DeInit(&huart1);
-    }
-
     usb_gpio_init();
     HAL_Delay(10);
 
@@ -133,19 +125,6 @@ bool usb_msc_start(void)
     if ((id_before & 0xFFFF0000u) == 0) {
         snprintf(s_diag, sizeof(s_diag), "NOCLK id=0");
         usb_gpio_deinit();
-        /* restore USART1 */
-        {
-            extern UART_HandleTypeDef huart1;
-            huart1.Instance = USART1;
-            huart1.Init.BaudRate = 115200;
-            huart1.Init.WordLength = UART_WORDLENGTH_8B;
-            huart1.Init.StopBits = UART_STOPBITS_1;
-            huart1.Init.Parity = UART_PARITY_NONE;
-            huart1.Init.Mode = UART_MODE_TX_RX;
-            huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-            huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-            (void)HAL_UART_Init(&huart1);
-        }
         restore_usart6();
         return false;
     }
@@ -154,18 +133,6 @@ bool usb_msc_start(void)
     if (!tud_init(0)) {
         snprintf(s_diag, sizeof(s_diag), "tud_init fail");
         usb_gpio_deinit();
-        {
-            extern UART_HandleTypeDef huart1;
-            huart1.Instance = USART1;
-            huart1.Init.BaudRate = 115200;
-            huart1.Init.WordLength = UART_WORDLENGTH_8B;
-            huart1.Init.StopBits = UART_STOPBITS_1;
-            huart1.Init.Parity = UART_PARITY_NONE;
-            huart1.Init.Mode = UART_MODE_TX_RX;
-            huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-            huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-            (void)HAL_UART_Init(&huart1);
-        }
         restore_usart6();
         return false;
     }
@@ -197,22 +164,6 @@ void usb_msc_stop(void)
     (void)tud_deinit(0);
 
     usb_gpio_deinit();
-
-    /* USART1 обратно */
-    {
-        extern UART_HandleTypeDef huart1;
-        huart1.Instance = USART1;
-        huart1.Init.BaudRate = 115200;
-        huart1.Init.WordLength = UART_WORDLENGTH_8B;
-        huart1.Init.StopBits = UART_STOPBITS_1;
-        huart1.Init.Parity = UART_PARITY_NONE;
-        huart1.Init.Mode = UART_MODE_TX_RX;
-        huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-        huart1.Init.OverSampling = UART_OVERSAMPLING_16;
-        (void)HAL_UART_Init(&huart1);
-        host_link_init(); /* перезапуск RX IT */
-    }
-
     restore_usart6();
 
     s_active = 0;

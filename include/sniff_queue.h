@@ -1,6 +1,6 @@
 /**
  * @file sniff_queue.h
- * @brief Очередь готовых кадров для отправки по USB.
+ * @brief Внутренняя очередь кадров сниффера (drain в sniff_app_poll).
  */
 #ifndef SNIFF_QUEUE_H
 #define SNIFF_QUEUE_H

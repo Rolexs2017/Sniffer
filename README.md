@@ -1,7 +1,7 @@
 # STM32 Multi-Protocol Sniffer (PlatformIO)
 
 Сканер / сниффер **CAN · USART · I2C · RS485** на **WeAct BlackPill V3.1 (STM32F411CCU6)**  
-с onboard **W25Q128**, дисплеем **2.8" ILI9341 + XPT2046** и хост-CLI по USART1.
+с onboard **W25Q128**, дисплеем **2.8" ILI9341 + XPT2046**. Управление — с экрана (тач / KEY).
 
 ## Возможности
 
@@ -13,7 +13,6 @@
 
 - Кириллица на экране (UTF-8, шрифт 5×7)
 - Тач (bit-bang SPI) + кнопка **KEY** на плате
-- Хост-протокол кадров по USART1
 
 **Важно:** пины **PA11/PA12** — и RS485 (USART6), и USB Device. В режиме USB-накопителя RS485 отключается; после «Назад» восстанавливается.
 
@@ -23,11 +22,9 @@
 - Flash снизу: W25Q128 → SPI1 (PA4–PA7)
 - Дисплей + тач: ILI9341 / XPT2046 → **SPI3**
 - CAN: внешний **MCP2515** (опционально, SPI1, CS=PB0)
-- Связь с ПК: USART1 PA9/PA10 @ 115200 (USB‑UART адаптер)
 - USB MSC: разъём USB самой BlackPill
 
 Подробности: [`docs/hardware.md`](docs/hardware.md).  
-Протокол кадров: [`docs/protocol.md`](docs/protocol.md).
 
 ## Подключение к STM32
 
@@ -41,7 +38,6 @@ flowchart TB
   BP -->|"SPI3 + GPIO"| LCD["2.8″ ILI9341 + XPT2046"]
   BP -->|"SPI1 PA5–7 + PB0/PB1"| CAN["Waveshare MCP2515 CAN"]
   BP -->|"USART6 PA11/12 + PB2"| RS["Waveshare RS485 MAX3485"]
-  BP -->|"USART1 PA9/10"| HOST["USB-UART → ПК"]
   BP -->|"USB PA11/12"| USB["USB MSC (взаимоискл. с RS485)"]
 
   RS --- BUS485["шина A / B"]
@@ -170,7 +166,6 @@ PB1  ────────────────────── INT
 | **PA4** | W25Q CS (onboard) |
 | **PA5 / PA6 / PA7** | SPI1 SCK / MISO / MOSI (W25Q + MCP2515) |
 | **PA8** | TFT подсветка (BL) |
-| **PA9 / PA10** | USART1 TX / RX — хост CLI |
 | **PA11 / PA12** | USART6 TX / RX — RS485 **или** USB D−/D+ |
 | **PA15** | Touch CS (T_CS) |
 | **PB0 / PB1** | MCP2515 CS / INT |
@@ -186,7 +181,6 @@ PB1  ────────────────────── INT
 |-------|------|-------|
 | UART sniff | PA3 | USART2 RX only |
 | I2C sniff / scan | PB6 SCL, PB7 SDA | EXTI / master |
-| Host CLI | PA9/PA10 | USB-UART адаптер @ 115200 |
 | W25Q128 | PA4–7 | уже на плате |
 
 Подробности: [`docs/hardware.md`](docs/hardware.md).  
@@ -213,20 +207,7 @@ pio run -e blackpill_f411cc_stlink -t upload
 
 Зависимость **TinyUSB** подтягивается PlatformIO (`lib_deps`); скрипт [`scripts/tinyusb_build.py`](scripts/tinyusb_build.py) ограничивает сборку device/MSC/dwc2.
 
-## Хост (Python CLI)
-
-```bash
-pip install -r host/requirements.txt
-python host/sniffer_cli.py -p COM3 --channels usart,rs485
-python host/sniffer_cli.py -p COM3 --scan-i2c
-python host/sniffer_cli.py -p COM3 --scan-modbus --mb-from 1 --mb-to 32
-python host/sniffer_cli.py -p COM3 --channels all --can-bitrate 500000
-```
-
-- `--scan-i2c` — адреса `0x08…0x77` на PB6/PB7  
-- `--scan-modbus` — Modbus-RTU по RS485 (USART6 + DE=PB2), по умолчанию slave `1…32`
-
-Хост работает по **USART1**, независимо от режима USB MSC.
+Логи снимаются на экране и пишутся на W25Q; чтение файлов — через режим **USB-накопитель**.
 
 ## Структура
 
@@ -235,7 +216,6 @@ platformio.ini
 include/     конфиг, драйверы, tusb_config, usb_msc, storage_msc
 src/         main, UI, sniff/scan, ILI9341, XPT2046, W25Q, USB MSC
 scripts/     tinyusb_build.py
-host/        sniffer_cli.py, frame_proto.py
 docs/        hardware.md, protocol.md
 ```
 

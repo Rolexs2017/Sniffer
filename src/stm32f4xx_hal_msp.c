@@ -13,18 +13,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
 {
     GPIO_InitTypeDef gpio = {0};
 
-    if (huart->Instance == USART1) {
-        __HAL_RCC_USART1_CLK_ENABLE();
-        __HAL_RCC_GPIOA_CLK_ENABLE();
-        gpio.Pin = GPIO_PIN_9 | GPIO_PIN_10;
-        gpio.Mode = GPIO_MODE_AF_PP;
-        gpio.Pull = GPIO_PULLUP;
-        gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-        gpio.Alternate = GPIO_AF7_USART1;
-        HAL_GPIO_Init(GPIOA, &gpio);
-        HAL_NVIC_SetPriority(USART1_IRQn, 1, 0);
-        HAL_NVIC_EnableIRQ(USART1_IRQn);
-    } else if (huart->Instance == USART2) {
+    if (huart->Instance == USART2) {
         __HAL_RCC_USART2_CLK_ENABLE();
         __HAL_RCC_GPIOA_CLK_ENABLE();
         gpio.Pin = GPIO_PIN_3;
@@ -52,11 +41,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
 
 void HAL_UART_MspDeInit(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance == USART1) {
-        __HAL_RCC_USART1_CLK_DISABLE();
-        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_9 | GPIO_PIN_10);
-        HAL_NVIC_DisableIRQ(USART1_IRQn);
-    } else if (huart->Instance == USART2) {
+    if (huart->Instance == USART2) {
         __HAL_RCC_USART2_CLK_DISABLE();
         HAL_GPIO_DeInit(GPIOA, GPIO_PIN_3);
         HAL_NVIC_DisableIRQ(USART2_IRQn);

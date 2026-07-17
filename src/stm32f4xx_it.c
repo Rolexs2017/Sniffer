@@ -5,7 +5,6 @@
 #include "sniffer_config.h"
 #include "tusb.h"
 
-extern UART_HandleTypeDef huart1;
 extern UART_HandleTypeDef huart2;
 extern UART_HandleTypeDef huart6;
 
@@ -54,11 +53,6 @@ void PendSV_Handler(void)
 void SysTick_Handler(void)
 {
     HAL_IncTick();
-}
-
-void USART1_IRQHandler(void)
-{
-    HAL_UART_IRQHandler(&huart1);
 }
 
 void USART2_IRQHandler(void)

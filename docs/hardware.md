@@ -23,7 +23,6 @@ flowchart TB
   MCU -->|SPI1 PA4-7| W25["W25Q128 onboard"]
   MCU -->|SPI1 + PB0/PB1| MCP["MCP2515 CAN"]
   MCU -->|SPI3 PB3-5 + GPIO| TFT["2.8″ ILI9341 + XPT2046"]
-  MCU -->|USART1 PA9/10| HOST["ПК USB-UART @ 115200"]
   MCU -->|USART2 PA3| UART["UART sniff RX"]
   MCU -->|USART6 PA11/12 + PB2| RS["RS485 / Modbus"]
   MCU -->|PB6/PB7| I2C["I2C sniff / scan"]
@@ -42,8 +41,8 @@ flowchart TB
 | PA6 | SPI1 MISO | IN | |
 | PA7 | SPI1 MOSI | OUT | |
 | PA8 | TFT BL | OUT | Подсветка |
-| PA9 | USART1 TX | OUT | Host CLI |
-| PA10 | USART1 RX | IN | Host CLI |
+| PA9 | — / VBUS sense | IN | при USB MSC (TinyUSB) |
+| PA10 | — | — | свободен |
 | PA11 | USART6 TX / USB D− | — | RS485 **или** USB |
 | PA12 | USART6 RX / USB D+ | — | RS485 **или** USB |
 | PA15 | T_CS | OUT | Touch chip-select |

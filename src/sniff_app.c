@@ -4,18 +4,13 @@
 #include "sniff_app.h"
 #include "sniffer_config.h"
 #include "sniff_queue.h"
-#include "frame_proto.h"
 #include "sniff_can.h"
 #include "sniff_usart.h"
 #include "sniff_rs485.h"
 #include "sniff_i2c.h"
-#include "scan_i2c.h"
-#include "scan_modbus.h"
-#include "host_link.h"
 #include "main.h"
 #include <string.h>
 
-extern UART_HandleTypeDef huart1;
 extern UART_HandleTypeDef huart2;
 extern UART_HandleTypeDef huart6;
 
@@ -29,22 +24,6 @@ static uint8_t s_rs485_paused;
 
 static uint8_t s_u2;
 static uint8_t s_u6;
-
-static void usb_tx_wrap(const uint8_t *data, uint16_t len)
-{
-    sniff_app_usb_tx(data, len);
-}
-
-static void send_status(void)
-{
-    /* [ch:u8][usart_baud:u32 LE][rs485_baud:u32 LE][can_bitrate:u32 LE] */
-    uint8_t st[13];
-    st[0] = s_channels;
-    memcpy(&st[1], &s_usart_baud, 4);
-    memcpy(&st[5], &s_rs485_baud, 4);
-    memcpy(&st[9], &s_can_bitrate, 4);
-    (void)fp_send(usb_tx_wrap, FP_TYPE_STATUS, 0, st, sizeof(st));
-}
 
 static void apply_channels(void)
 {
@@ -62,108 +41,9 @@ static void uart_start_it(void)
     }
 }
 
-static void on_cmd(uint8_t cmd, const uint8_t *payload, uint16_t len)
-{
-    switch (cmd) {
-    case FP_CMD_PING:
-        (void)fp_send(usb_tx_wrap, FP_TYPE_STATUS, 0x01, (const uint8_t *)"OK", 2);
-        break;
-    case FP_CMD_SET_CHANNELS:
-        if (len >= 1) {
-            s_channels = payload[0];
-            apply_channels();
-        }
-        send_status();
-        break;
-    case FP_CMD_SET_USART_BAUD:
-        if (len >= 4) {
-            memcpy(&s_usart_baud, payload, 4);
-            sniff_usart_set_config(s_usart_baud, s_usart_fmt);
-            (void)sniff_usart_init(s_usart_baud);
-            uart_start_it();
-        }
-        send_status();
-        break;
-    case FP_CMD_SET_RS485_BAUD:
-        if (len >= 4) {
-            memcpy(&s_rs485_baud, payload, 4);
-            sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
-            (void)sniff_rs485_init(s_rs485_baud);
-            uart_start_it();
-        }
-        send_status();
-        break;
-    case FP_CMD_SET_CAN_BITRATE:
-        if (len >= 4) {
-            memcpy(&s_can_bitrate, payload, 4);
-            sniff_can_set_bitrate(s_can_bitrate);
-            (void)sniff_can_init(s_can_bitrate);
-        }
-        send_status();
-        break;
-    case FP_CMD_GET_STATUS:
-        send_status();
-        break;
-    case FP_CMD_SCAN_I2C: {
-        uint8_t start = SCAN_I2C_ADDR_MIN;
-        uint8_t end = SCAN_I2C_ADDR_MAX;
-        if (len >= 2) {
-            start = payload[0];
-            end = payload[1];
-        }
-        (void)fp_send(usb_tx_wrap, FP_TYPE_LOG, 0, (const uint8_t *)"I2C scan...", 11);
-        uint8_t found[112];
-        uint8_t n = 0;
-        if (scan_i2c_run(start, end, found, &n, (uint8_t)sizeof(found))) {
-            uint8_t out[113];
-            out[0] = n;
-            if (n) {
-                memcpy(&out[1], found, n);
-            }
-            (void)fp_send(usb_tx_wrap, FP_TYPE_SCAN_I2C, 0, out, (uint16_t)(1u + n));
-        } else {
-            (void)fp_send(usb_tx_wrap, FP_TYPE_LOG, 1, (const uint8_t *)"I2C scan fail", 13);
-        }
-        apply_channels();
-        break;
-    }
-    case FP_CMD_SCAN_MODBUS: {
-        uint8_t start = SCAN_MB_ADDR_MIN;
-        uint8_t end = 32; /* по умолчанию 1..32, полный 1..247 долго */
-        uint16_t tmo = 50;
-        if (len >= 2) {
-            start = payload[0];
-            end = payload[1];
-        }
-        if (len >= 4) {
-            tmo = (uint16_t)(payload[2] | ((uint16_t)payload[3] << 8));
-        }
-        (void)fp_send(usb_tx_wrap, FP_TYPE_LOG, 0, (const uint8_t *)"Modbus scan...", 14);
-        uint8_t found[247];
-        uint8_t n = 0;
-        if (scan_modbus_run(start, end, tmo, found, &n, (uint8_t)sizeof(found))) {
-            uint8_t out[248];
-            out[0] = n;
-            if (n) {
-                memcpy(&out[1], found, n);
-            }
-            (void)fp_send(usb_tx_wrap, FP_TYPE_SCAN_MODBUS, 0, out, (uint16_t)(1u + n));
-            uart_start_it();
-        } else {
-            (void)fp_send(usb_tx_wrap, FP_TYPE_LOG, 1, (const uint8_t *)"Modbus scan fail", 16);
-            uart_start_it();
-        }
-        break;
-    }
-    default:
-        break;
-    }
-}
-
 void sniff_app_init(void)
 {
     sniff_queue_init();
-    fp_parser_init(on_cmd);
 
     if (s_channels & SNIFF_CH_CAN) {
         (void)sniff_can_init(s_can_bitrate);
@@ -181,7 +61,6 @@ void sniff_app_init(void)
     }
     apply_channels();
     uart_start_it();
-    send_status();
 }
 
 void sniff_app_poll(void)
@@ -199,9 +78,10 @@ void sniff_app_poll(void)
         sniff_can_poll();
     }
 
+    /* Очередь больше не уходит на хост — дренируем, чтобы не копить drop */
     fp_frame_t f;
     while (sniff_queue_pop(&f)) {
-        (void)fp_send(usb_tx_wrap, f.type, f.flags, f.payload, f.len);
+        (void)f;
     }
 }
 
@@ -281,11 +161,6 @@ uint32_t sniff_app_can_bitrate(void)
     return s_can_bitrate;
 }
 
-void sniff_app_on_usb_rx(const uint8_t *data, uint32_t len)
-{
-    fp_parser_feed(data, len);
-}
-
 uint8_t sniff_app_channels(void)
 {
     return s_channels;
@@ -321,10 +196,7 @@ void sniff_app_uart_restart(void)
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance == USART1) {
-        host_link_on_byte(*host_link_rx_ptr());
-        host_link_rx_restart();
-    } else if (huart->Instance == USART2) {
+    if (huart->Instance == USART2) {
         sniff_usart_on_byte(s_u2);
         (void)HAL_UART_Receive_IT(&huart2, &s_u2, 1);
     } else if (huart->Instance == USART6) {
