@@ -8,19 +8,23 @@ static fp_frame_t s_q[SNIFF_FRAME_QUEUE];
 static volatile uint16_t s_head;
 static volatile uint16_t s_tail;
 static volatile uint16_t s_count;
+static volatile uint32_t s_dropped;
 
 void sniff_queue_init(void)
 {
     s_head = s_tail = s_count = 0;
+    s_dropped = 0;
     memset(s_q, 0, sizeof(s_q));
 }
 
 bool sniff_queue_push(uint8_t type, uint8_t flags, const uint8_t *payload, uint16_t len)
 {
     if (len > FP_MAX_PAYLOAD) {
+        s_dropped++;
         return false;
     }
     if (s_count >= SNIFF_FRAME_QUEUE) {
+        s_dropped++;
         return false; /* drop */
     }
 
@@ -46,4 +50,14 @@ bool sniff_queue_pop(fp_frame_t *out)
     s_tail = (uint16_t)((s_tail + 1u) % SNIFF_FRAME_QUEUE);
     s_count--;
     return true;
+}
+
+uint32_t sniff_queue_dropped(void)
+{
+    return s_dropped;
+}
+
+void sniff_queue_clear_stats(void)
+{
+    s_dropped = 0;
 }

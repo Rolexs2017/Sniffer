@@ -17,6 +17,7 @@
 #include "frame_proto.h"
 #include "usb_msc.h"
 #include "storage_msc.h"
+#include "sniff_queue.h"
 #include "w25q128.h"
 #include "main.h"
 #include <stdio.h>
@@ -60,11 +61,22 @@ static const btn_t s_sniff_i2c  = { 165, 80, 145, 36, "I2C" };
 static const btn_t s_sniff_obd  = { 10, 120, 300, 36, "OBD (CAN)" };
 static const btn_t s_sniff_back = { 10, 160, 300, 36, "Назад" };
 
-/* Сниффер Modbus */
+/* Сниффер Modbus / UART / I2C / CAN / OBD — idle */
 static const btn_t s_smb_baud = { 10,  40, 145, 32, NULL };
 static const btn_t s_smb_fmt  = { 165, 40, 145, 32, NULL };
 static const btn_t s_smb_run  = { 10,  80, 145, 36, NULL };
 static const btn_t s_smb_back = { 165, 80, 145, 36, "Назад" };
+
+/* Режим прослушивания: Стоп | Пауза | Очист */
+static const btn_t s_run_stop  = { 10,  40, 96, 32, "Стоп" };
+static const btn_t s_run_pause = { 112, 40, 96, 32, NULL };
+static const btn_t s_run_clear = { 214, 40, 96, 32, "Очист" };
+
+#define SNIFF_LOG_IDLE_Y0     136u
+#define SNIFF_LOG_IDLE_LINES  4u
+#define SNIFF_LOG_RUN_Y0      76u
+#define SNIFF_LOG_RUN_LINES   8u
+#define SNIFF_LOG_LINE_H      16u
 
 static const btn_t s_menu_i2c = { 10,  48, 300, 44, "I2C" };
 static const btn_t s_menu_mb  = { 10, 100, 300, 44, "Modbus RTU" };
@@ -97,12 +109,14 @@ static uint8_t s_usb_confirm;
 static uint8_t s_mb_baud_idx;
 static uint8_t s_mb_fmt_idx;
 static uint8_t s_mb_running;
+static uint8_t s_mb_paused;
 static uint8_t s_mb_channels_saved;
 static uint16_t s_mb_frame_count;
 
 static uint8_t s_ua_baud_idx;
 static uint8_t s_ua_fmt_idx;
 static uint8_t s_ua_running;
+static uint8_t s_ua_paused;
 static uint8_t s_ua_channels_saved;
 static uint16_t s_ua_frame_count;
 static char s_ua_baud_lbl[28];
@@ -113,6 +127,7 @@ static char s_ua_run_lbl[12];
 static uint8_t s_i2_filter;   /* 0=все 1=W 2=R */
 static uint8_t s_i2_adr_fmt;  /* 0=HEX 1=DEC */
 static uint8_t s_i2_running;
+static uint8_t s_i2_paused;
 static uint8_t s_i2_channels_saved;
 static uint16_t s_i2_frame_count;
 static char s_i2_filt_lbl[20];
@@ -123,6 +138,7 @@ static char s_i2_run_lbl[12];
 static uint8_t s_can_rate_idx;
 static uint8_t s_can_filt; /* 0=все 1=STD 2=EXT */
 static uint8_t s_can_running;
+static uint8_t s_can_paused;
 static uint8_t s_can_channels_saved;
 static uint16_t s_can_frame_count;
 static char s_can_rate_lbl[24];
@@ -133,13 +149,15 @@ static char s_can_run_lbl[12];
 static uint8_t s_obd_rate_idx;
 static uint8_t s_obd_filt; /* 0=OBD IDs 1=все */
 static uint8_t s_obd_running;
+static uint8_t s_obd_paused;
 static uint8_t s_obd_channels_saved;
 static uint16_t s_obd_frame_count;
 static char s_obd_rate_lbl[24];
 static char s_obd_filt_lbl[16];
 static char s_obd_run_lbl[12];
+static char s_pause_lbl[20];
 
-#define SNIFF_LOG_LINES 4
+#define SNIFF_LOG_LINES 10
 #define SNIFF_LOG_COLS  40
 #define MB_LOG_COLS     SNIFF_LOG_COLS
 #define UA_LOG_COLS     SNIFF_LOG_COLS
@@ -360,12 +378,22 @@ static void sniff_ui_log_push(sniff_ui_log_t *log, const char *line)
     log->dirty = 1;
 }
 
-static void sniff_ui_log_draw(sniff_ui_log_t *log, sniff_log_style_t style)
+static void sniff_ui_log_draw(sniff_ui_log_t *log, sniff_log_style_t style,
+                              uint16_t y0, uint8_t max_lines)
 {
-    ili9341_fill_rect(8, 136, 304, 68, COLOR_BLACK);
-    for (uint8_t i = 0; i < log->count; i++) {
+    uint16_t h = (uint16_t)(max_lines * SNIFF_LOG_LINE_H);
+    ili9341_fill_rect(8, y0, 304, h, COLOR_BLACK);
+
+    uint8_t start = 0;
+    uint8_t n = log->count;
+    if (n > max_lines) {
+        start = (uint8_t)(n - max_lines);
+        n = max_lines;
+    }
+    for (uint8_t i = 0; i < n; i++) {
+        const char *text = log->lines[start + i];
         uint16_t color = COLOR_CYAN;
-        char c0 = log->lines[i][0];
+        char c0 = text[0];
         if (style == SNIFF_LOG_STYLE_MARK) {
             color = COLOR_GRAY;
             if (c0 == '>') {
@@ -378,14 +406,45 @@ static void sniff_ui_log_draw(sniff_ui_log_t *log, sniff_log_style_t style)
         } else if (style == SNIFF_LOG_STYLE_OBD) {
             color = (c0 == '<') ? COLOR_GREEN : COLOR_CYAN;
         }
-        ili9341_draw_str(8, (uint16_t)(136 + i * 16), log->lines[i], color, COLOR_BLACK, 1);
+        ili9341_draw_str(8, (uint16_t)(y0 + i * SNIFF_LOG_LINE_H), text, color, COLOR_BLACK, 1);
     }
     log->dirty = 0;
 }
 
+static void sniff_set_run_status(uint8_t paused, uint16_t frames, const char *unit)
+{
+    char st[64];
+    if (paused) {
+        snprintf(st, sizeof(st), "ПАУЗА  %s: %u  drop: %lu",
+                 unit, (unsigned)frames, (unsigned long)sniff_queue_dropped());
+    } else {
+        snprintf(st, sizeof(st), "%s: %u  drop: %lu",
+                 unit, (unsigned)frames, (unsigned long)sniff_queue_dropped());
+    }
+    set_status(st);
+}
+
+static void update_pause_label(uint8_t paused)
+{
+    snprintf(s_pause_lbl, sizeof(s_pause_lbl), "%s", paused ? "Продолж" : "Пауза");
+}
+
+static void draw_sniff_run_bar(uint8_t paused)
+{
+    update_pause_label(paused);
+    draw_button(&s_run_stop, COLOR_RED, COLOR_WHITE);
+    draw_mb_setting_btn(&s_run_pause, s_pause_lbl, paused ? COLOR_ORANGE : COLOR_BLUE);
+    draw_button(&s_run_clear, COLOR_DKGRAY, COLOR_WHITE);
+}
+
 static void mb_log_clear(void) { sniff_ui_log_clear(&s_mb_log, &s_mb_frame_count); }
 static void mb_log_push(const char *line) { sniff_ui_log_push(&s_mb_log, line); }
-static void mb_log_draw(void) { sniff_ui_log_draw(&s_mb_log, SNIFF_LOG_STYLE_MARK); }
+static void mb_log_draw(void)
+{
+    uint16_t y0 = s_mb_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
+    uint8_t n = s_mb_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
+    sniff_ui_log_draw(&s_mb_log, SNIFF_LOG_STYLE_MARK, y0, n);
+}
 
 static void on_mb_rs485_frame(const uint8_t *data, uint16_t len)
 {
@@ -400,55 +459,60 @@ static void on_mb_rs485_frame(const uint8_t *data, uint16_t len)
 
     s_mb_frame_count++;
 
-    /* Экран: кратко */
-    char line[MB_LOG_COLS];
-    char mark = '?';
-    const char *tag = "???";
-    if (info.dir == MB_DIR_REQ) {
-        mark = '>';
-        tag = "TX";
-    } else if (info.dir == MB_DIR_RSP) {
-        mark = '<';
-        tag = "RX";
-    } else if (info.dir == MB_DIR_BAD) {
-        mark = '!';
-        tag = "BAD";
-    }
+    /* Экран: кратко (пауза — только файл/host) */
+    if (!s_mb_paused) {
+        char line[MB_LOG_COLS];
+        char mark = '?';
+        const char *tag = "???";
+        if (info.dir == MB_DIR_REQ) {
+            mark = '>';
+            tag = "TX";
+        } else if (info.dir == MB_DIR_RSP) {
+            mark = '<';
+            tag = "RX";
+        } else if (info.dir == MB_DIR_BAD) {
+            mark = '!';
+            tag = "BAD";
+        }
 
-    if (len >= 2) {
-        snprintf(line, sizeof(line), "%c%s %02X FC%02X n=%u",
-                 mark, tag, info.addr, info.fc, (unsigned)info.len);
-    } else {
-        snprintf(line, sizeof(line), "%c%s n=%u", mark, tag, (unsigned)len);
+        if (len >= 2) {
+            snprintf(line, sizeof(line), "%c%s %02X FC%02X n=%u",
+                     mark, tag, info.addr, info.fc, (unsigned)info.len);
+        } else {
+            snprintf(line, sizeof(line), "%c%s n=%u", mark, tag, (unsigned)len);
+        }
+        mb_log_push(line);
     }
-    mb_log_push(line);
 
     /* Файл: только валидные REQ/RSP */
     if ((info.dir != MB_DIR_REQ && info.dir != MB_DIR_RSP) || len < 4 || !storage_log_is_open()) {
         return;
     }
 
-    char file_line[192];
-    char data_hex[128];
-    uint16_t dlen = (uint16_t)(len - 4u); /* без addr, cmd, crc */
-    uint16_t max_d = (uint16_t)((sizeof(data_hex) - 1u) / 2u);
-    if (dlen > max_d) {
-        dlen = max_d;
-    }
-    data_hex[0] = 0;
-    for (uint16_t i = 0; i < dlen; i++) {
-        snprintf(&data_hex[i * 2u], 3, "%02X", data[2u + i]);
-    }
+    {
+        const char *tag = (info.dir == MB_DIR_REQ) ? "TX" : "RX";
+        char file_line[192];
+        char data_hex[128];
+        uint16_t dlen = (uint16_t)(len - 4u); /* без addr, cmd, crc */
+        uint16_t max_d = (uint16_t)((sizeof(data_hex) - 1u) / 2u);
+        if (dlen > max_d) {
+            dlen = max_d;
+        }
+        data_hex[0] = 0;
+        for (uint16_t i = 0; i < dlen; i++) {
+            snprintf(&data_hex[i * 2u], 3, "%02X", data[2u + i]);
+        }
 
-    snprintf(file_line, sizeof(file_line),
-             "%s ( adr - %03u, cmd -%02X, datd - %s, CRC - %02X%02X)\r\n",
-             tag,
-             (unsigned)info.addr,
-             info.fc,
-             data_hex,
-             data[len - 2u],
-             data[len - 1u]);
-    (void)storage_log_write(file_line, (uint16_t)strlen(file_line));
+        snprintf(file_line, sizeof(file_line),
+                 "%s ( adr - %03u, cmd -%02X, datd - %s, CRC - %02X%02X)\r\n",
+                 tag,
+                 (unsigned)info.addr,
+                 info.fc,
+                 data_hex,
+                 data[len - 2u],
+                 data[len - 1u]);
+        (void)storage_log_write(file_line, (uint16_t)strlen(file_line));
+    }
 }
 
 static void mb_sniff_stop(void)
@@ -459,6 +523,7 @@ static void mb_sniff_stop(void)
         return;
     }
     s_mb_running = 0;
+    s_mb_paused = 0;
     sniff_rs485_set_frame_hook(NULL);
     (void)storage_log_end();
     sniff_app_set_channels(s_mb_channels_saved ? s_mb_channels_saved : SNIFF_DEFAULT_CHANNELS);
@@ -476,9 +541,11 @@ static void mb_sniff_start(void)
         set_status("ошибка файла лога");
         return;
     }
+    sniff_queue_clear_stats();
     sniff_app_set_channels(SNIFF_CH_RS485);
     sniff_rs485_set_frame_hook(on_mb_rs485_frame);
     s_mb_running = 1;
+    s_mb_paused = 0;
     update_mb_labels();
 }
 
@@ -487,23 +554,50 @@ static void mb_sniff_toggle(void)
     if (s_mb_running) {
         mb_sniff_stop();
         if (s_screen == UI_SNIFF_MB) {
-            draw_mb_setting_btn(&s_smb_run, s_smb_run_lbl, COLOR_GREEN);
+            redraw_sniff_mb();
             set_status("остановлено");
         }
     } else {
         mb_log_clear();
         mb_sniff_start();
         if (s_screen == UI_SNIFF_MB) {
-            draw_mb_setting_btn(&s_smb_run, s_smb_run_lbl, COLOR_RED);
-            mb_log_draw();
-            set_status("слушаю RS485...");
+            redraw_sniff_mb();
         }
+    }
+}
+
+static void mb_sniff_toggle_pause(void)
+{
+    if (!s_mb_running) {
+        return;
+    }
+    s_mb_paused = s_mb_paused ? 0u : 1u;
+    if (s_screen == UI_SNIFF_MB) {
+        draw_sniff_run_bar(s_mb_paused);
+        sniff_set_run_status(s_mb_paused, s_mb_frame_count, "кадров");
+    }
+}
+
+static void mb_sniff_clear_view(void)
+{
+    if (!s_mb_running) {
+        return;
+    }
+    mb_log_clear();
+    if (s_screen == UI_SNIFF_MB) {
+        mb_log_draw();
+        sniff_set_run_status(s_mb_paused, s_mb_frame_count, "кадров");
     }
 }
 
 static void ua_log_clear(void) { sniff_ui_log_clear(&s_ua_log, &s_ua_frame_count); }
 static void ua_log_push(const char *line) { sniff_ui_log_push(&s_ua_log, line); }
-static void ua_log_draw(void) { sniff_ui_log_draw(&s_ua_log, SNIFF_LOG_STYLE_CYAN); }
+static void ua_log_draw(void)
+{
+    uint16_t y0 = s_ua_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
+    uint8_t n = s_ua_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
+    sniff_ui_log_draw(&s_ua_log, SNIFF_LOG_STYLE_CYAN, y0, n);
+}
 
 static void on_ua_frame(const uint8_t *data, uint16_t len)
 {
@@ -513,13 +607,15 @@ static void on_ua_frame(const uint8_t *data, uint16_t len)
 
     s_ua_frame_count++;
 
-    char line[UA_LOG_COLS];
-    snprintf(line, sizeof(line), "RX n=%u", (unsigned)len);
-    if (len >= 1) {
-        snprintf(line, sizeof(line), "RX n=%u %02X%s",
-                 (unsigned)len, data[0], (len > 1) ? ".." : "");
+    if (!s_ua_paused) {
+        char line[UA_LOG_COLS];
+        snprintf(line, sizeof(line), "RX n=%u", (unsigned)len);
+        if (len >= 1) {
+            snprintf(line, sizeof(line), "RX n=%u %02X%s",
+                     (unsigned)len, data[0], (len > 1) ? ".." : "");
+        }
+        ua_log_push(line);
     }
-    ua_log_push(line);
 
     if (!storage_log_is_open()) {
         return;
@@ -550,6 +646,7 @@ static void ua_sniff_stop(void)
         return;
     }
     s_ua_running = 0;
+    s_ua_paused = 0;
     sniff_usart_set_frame_hook(NULL);
     (void)storage_log_end();
     sniff_app_set_channels(s_ua_channels_saved ? s_ua_channels_saved : SNIFF_DEFAULT_CHANNELS);
@@ -566,9 +663,11 @@ static void ua_sniff_start(void)
         set_status("ошибка файла лога");
         return;
     }
+    sniff_queue_clear_stats();
     sniff_app_set_channels(SNIFF_CH_USART);
     sniff_usart_set_frame_hook(on_ua_frame);
     s_ua_running = 1;
+    s_ua_paused = 0;
     update_ua_labels();
 }
 
@@ -577,17 +676,39 @@ static void ua_sniff_toggle(void)
     if (s_ua_running) {
         ua_sniff_stop();
         if (s_screen == UI_SNIFF_UART) {
-            draw_mb_setting_btn(&s_smb_run, s_ua_run_lbl, COLOR_GREEN);
+            redraw_sniff_uart();
             set_status("остановлено");
         }
     } else {
         ua_log_clear();
         ua_sniff_start();
         if (s_screen == UI_SNIFF_UART) {
-            draw_mb_setting_btn(&s_smb_run, s_ua_run_lbl, COLOR_RED);
-            ua_log_draw();
-            set_status("слушаю UART...");
+            redraw_sniff_uart();
         }
+    }
+}
+
+static void ua_sniff_toggle_pause(void)
+{
+    if (!s_ua_running) {
+        return;
+    }
+    s_ua_paused = s_ua_paused ? 0u : 1u;
+    if (s_screen == UI_SNIFF_UART) {
+        draw_sniff_run_bar(s_ua_paused);
+        sniff_set_run_status(s_ua_paused, s_ua_frame_count, "чанков");
+    }
+}
+
+static void ua_sniff_clear_view(void)
+{
+    if (!s_ua_running) {
+        return;
+    }
+    ua_log_clear();
+    if (s_screen == UI_SNIFF_UART) {
+        ua_log_draw();
+        sniff_set_run_status(s_ua_paused, s_ua_frame_count, "чанков");
     }
 }
 
@@ -604,7 +725,12 @@ static void update_i2_labels(void)
 
 static void i2_log_clear(void) { sniff_ui_log_clear(&s_i2_log, &s_i2_frame_count); }
 static void i2_log_push(const char *line) { sniff_ui_log_push(&s_i2_log, line); }
-static void i2_log_draw(void) { sniff_ui_log_draw(&s_i2_log, SNIFF_LOG_STYLE_MARK); }
+static void i2_log_draw(void)
+{
+    uint16_t y0 = s_i2_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
+    uint8_t n = s_i2_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
+    sniff_ui_log_draw(&s_i2_log, SNIFF_LOG_STYLE_MARK, y0, n);
+}
 
 static void on_i2_frame(uint8_t addr, bool is_read, const uint8_t *data, uint16_t len, uint8_t flags)
 {
@@ -622,18 +748,20 @@ static void on_i2_frame(uint8_t addr, bool is_read, const uint8_t *data, uint16_
     const char *tag = is_read ? "RX" : "TX";
     char mark = is_read ? '<' : '>';
 
-    char line[I2_LOG_COLS];
-    if (s_i2_adr_fmt) {
-        snprintf(line, sizeof(line), "%c%s %u %c n=%u",
-                 mark, tag, (unsigned)addr, is_read ? 'R' : 'W', (unsigned)len);
-    } else {
-        snprintf(line, sizeof(line), "%c%s %02X %c n=%u",
-                 mark, tag, addr, is_read ? 'R' : 'W', (unsigned)len);
+    if (!s_i2_paused) {
+        char line[I2_LOG_COLS];
+        if (s_i2_adr_fmt) {
+            snprintf(line, sizeof(line), "%c%s %u %c n=%u",
+                     mark, tag, (unsigned)addr, is_read ? 'R' : 'W', (unsigned)len);
+        } else {
+            snprintf(line, sizeof(line), "%c%s %02X %c n=%u",
+                     mark, tag, addr, is_read ? 'R' : 'W', (unsigned)len);
+        }
+        if (flags & FP_I2C_FLAG_NACK) {
+            /* keep short */
+        }
+        i2_log_push(line);
     }
-    if (flags & FP_I2C_FLAG_NACK) {
-        /* keep short */
-    }
-    i2_log_push(line);
 
     if (!storage_log_is_open()) {
         return;
@@ -672,6 +800,7 @@ static void i2_sniff_stop(void)
         return;
     }
     s_i2_running = 0;
+    s_i2_paused = 0;
     sniff_i2c_set_frame_hook(NULL);
     (void)storage_log_end();
     sniff_app_set_channels(s_i2_channels_saved ? s_i2_channels_saved : SNIFF_DEFAULT_CHANNELS);
@@ -687,11 +816,13 @@ static void i2_sniff_start(void)
         set_status("ошибка файла лога");
         return;
     }
+    sniff_queue_clear_stats();
     sniff_i2c_pins_to_exti();
     (void)sniff_i2c_init();
     sniff_app_set_channels(SNIFF_CH_I2C);
     sniff_i2c_set_frame_hook(on_i2_frame);
     s_i2_running = 1;
+    s_i2_paused = 0;
     update_i2_labels();
 }
 
@@ -700,17 +831,39 @@ static void i2_sniff_toggle(void)
     if (s_i2_running) {
         i2_sniff_stop();
         if (s_screen == UI_SNIFF_I2C) {
-            draw_mb_setting_btn(&s_smb_run, s_i2_run_lbl, COLOR_GREEN);
+            redraw_sniff_i2c();
             set_status("остановлено");
         }
     } else {
         i2_log_clear();
         i2_sniff_start();
         if (s_screen == UI_SNIFF_I2C) {
-            draw_mb_setting_btn(&s_smb_run, s_i2_run_lbl, COLOR_RED);
-            i2_log_draw();
-            set_status("слушаю I2C...");
+            redraw_sniff_i2c();
         }
+    }
+}
+
+static void i2_sniff_toggle_pause(void)
+{
+    if (!s_i2_running) {
+        return;
+    }
+    s_i2_paused = s_i2_paused ? 0u : 1u;
+    if (s_screen == UI_SNIFF_I2C) {
+        draw_sniff_run_bar(s_i2_paused);
+        sniff_set_run_status(s_i2_paused, s_i2_frame_count, "кадров");
+    }
+}
+
+static void i2_sniff_clear_view(void)
+{
+    if (!s_i2_running) {
+        return;
+    }
+    i2_log_clear();
+    if (s_screen == UI_SNIFF_I2C) {
+        i2_log_draw();
+        sniff_set_run_status(s_i2_paused, s_i2_frame_count, "кадров");
     }
 }
 
@@ -754,7 +907,12 @@ static void update_can_labels(void)
 
 static void can_log_clear(void) { sniff_ui_log_clear(&s_can_log, &s_can_frame_count); }
 static void can_log_push(const char *line) { sniff_ui_log_push(&s_can_log, line); }
-static void can_log_draw(void) { sniff_ui_log_draw(&s_can_log, SNIFF_LOG_STYLE_CYAN); }
+static void can_log_draw(void)
+{
+    uint16_t y0 = s_can_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
+    uint8_t n = s_can_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
+    sniff_ui_log_draw(&s_can_log, SNIFF_LOG_STYLE_CYAN, y0, n);
+}
 
 static void on_can_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
 {
@@ -769,15 +927,17 @@ static void on_can_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
     }
 
     s_can_frame_count++;
-    char line[CAN_LOG_COLS];
-    if (ext) {
-        snprintf(line, sizeof(line), "RX %08lX %c%d",
-                 (unsigned long)id, rtr ? 'R' : 'D', (int)dlc);
-    } else {
-        snprintf(line, sizeof(line), "RX %03lX %c%d",
-                 (unsigned long)id, rtr ? 'R' : 'D', (int)dlc);
+    if (!s_can_paused) {
+        char line[CAN_LOG_COLS];
+        if (ext) {
+            snprintf(line, sizeof(line), "RX %08lX %c%d",
+                     (unsigned long)id, rtr ? 'R' : 'D', (int)dlc);
+        } else {
+            snprintf(line, sizeof(line), "RX %03lX %c%d",
+                     (unsigned long)id, rtr ? 'R' : 'D', (int)dlc);
+        }
+        can_log_push(line);
     }
-    can_log_push(line);
 
     if (!storage_log_is_open()) {
         return;
@@ -808,6 +968,7 @@ static void can_sniff_stop(void)
         return;
     }
     s_can_running = 0;
+    s_can_paused = 0;
     sniff_can_set_frame_hook(NULL);
     (void)storage_log_end();
     sniff_app_set_channels(s_can_channels_saved ? s_can_channels_saved : SNIFF_DEFAULT_CHANNELS);
@@ -828,9 +989,11 @@ static void can_sniff_start(void)
         set_status("ошибка файла лога");
         return;
     }
+    sniff_queue_clear_stats();
     sniff_app_set_channels(SNIFF_CH_CAN);
     sniff_can_set_frame_hook(on_can_frame);
     s_can_running = 1;
+    s_can_paused = 0;
     update_can_labels();
 }
 
@@ -839,20 +1002,39 @@ static void can_sniff_toggle(void)
     if (s_can_running) {
         can_sniff_stop();
         if (s_screen == UI_SNIFF_CAN) {
-            draw_mb_setting_btn(&s_smb_run, s_can_run_lbl, COLOR_GREEN);
+            redraw_sniff_can();
             set_status("остановлено");
         }
     } else {
         can_log_clear();
         can_sniff_start();
-        if (s_screen == UI_SNIFF_CAN && s_can_running) {
-            draw_mb_setting_btn(&s_smb_run, s_can_run_lbl, COLOR_RED);
-            can_log_draw();
-            set_status("слушаю CAN...");
-        } else if (s_screen == UI_SNIFF_CAN) {
-            update_can_labels();
-            draw_mb_setting_btn(&s_smb_run, s_can_run_lbl, COLOR_GREEN);
+        if (s_screen == UI_SNIFF_CAN) {
+            redraw_sniff_can();
         }
+    }
+}
+
+static void can_sniff_toggle_pause(void)
+{
+    if (!s_can_running) {
+        return;
+    }
+    s_can_paused = s_can_paused ? 0u : 1u;
+    if (s_screen == UI_SNIFF_CAN) {
+        draw_sniff_run_bar(s_can_paused);
+        sniff_set_run_status(s_can_paused, s_can_frame_count, "кадров");
+    }
+}
+
+static void can_sniff_clear_view(void)
+{
+    if (!s_can_running) {
+        return;
+    }
+    can_log_clear();
+    if (s_screen == UI_SNIFF_CAN) {
+        can_log_draw();
+        sniff_set_run_status(s_can_paused, s_can_frame_count, "кадров");
     }
 }
 
@@ -925,7 +1107,12 @@ static void update_obd_labels(void)
 
 static void obd_log_clear(void) { sniff_ui_log_clear(&s_obd_log, &s_obd_frame_count); }
 static void obd_log_push(const char *line) { sniff_ui_log_push(&s_obd_log, line); }
-static void obd_log_draw(void) { sniff_ui_log_draw(&s_obd_log, SNIFF_LOG_STYLE_OBD); }
+static void obd_log_draw(void)
+{
+    uint16_t y0 = s_obd_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
+    uint8_t n = s_obd_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
+    sniff_ui_log_draw(&s_obd_log, SNIFF_LOG_STYLE_OBD, y0, n);
+}
 
 static void on_obd_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
 {
@@ -956,15 +1143,17 @@ static void on_obd_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
         }
     }
 
-    char line[OBD_LOG_COLS];
-    if (has_pid) {
-        snprintf(line, sizeof(line), "%c%s %03lX %02X/%02X",
-                 mark, tag, (unsigned long)id, svc, pid);
-    } else {
-        snprintf(line, sizeof(line), "%c%s %03lX n=%u",
-                 mark, tag, (unsigned long)id, (unsigned)n);
+    if (!s_obd_paused) {
+        char line[OBD_LOG_COLS];
+        if (has_pid) {
+            snprintf(line, sizeof(line), "%c%s %03lX %02X/%02X",
+                     mark, tag, (unsigned long)id, svc, pid);
+        } else {
+            snprintf(line, sizeof(line), "%c%s %03lX n=%u",
+                     mark, tag, (unsigned long)id, (unsigned)n);
+        }
+        obd_log_push(line);
     }
-    obd_log_push(line);
 
     if (!storage_log_is_open()) {
         return;
@@ -999,6 +1188,7 @@ static void obd_sniff_stop(void)
         return;
     }
     s_obd_running = 0;
+    s_obd_paused = 0;
     sniff_can_set_frame_hook(NULL);
     (void)storage_log_end();
     sniff_app_set_channels(s_obd_channels_saved ? s_obd_channels_saved : SNIFF_DEFAULT_CHANNELS);
@@ -1019,9 +1209,11 @@ static void obd_sniff_start(void)
         set_status("ошибка файла лога");
         return;
     }
+    sniff_queue_clear_stats();
     sniff_app_set_channels(SNIFF_CH_CAN);
     sniff_can_set_frame_hook(on_obd_frame);
     s_obd_running = 1;
+    s_obd_paused = 0;
     update_obd_labels();
 }
 
@@ -1030,20 +1222,39 @@ static void obd_sniff_toggle(void)
     if (s_obd_running) {
         obd_sniff_stop();
         if (s_screen == UI_SNIFF_OBD) {
-            draw_mb_setting_btn(&s_smb_run, s_obd_run_lbl, COLOR_GREEN);
+            redraw_sniff_obd();
             set_status("остановлено");
         }
     } else {
         obd_log_clear();
         obd_sniff_start();
-        if (s_screen == UI_SNIFF_OBD && s_obd_running) {
-            draw_mb_setting_btn(&s_smb_run, s_obd_run_lbl, COLOR_RED);
-            obd_log_draw();
-            set_status("слушаю OBD...");
-        } else if (s_screen == UI_SNIFF_OBD) {
-            update_obd_labels();
-            draw_mb_setting_btn(&s_smb_run, s_obd_run_lbl, COLOR_GREEN);
+        if (s_screen == UI_SNIFF_OBD) {
+            redraw_sniff_obd();
         }
+    }
+}
+
+static void obd_sniff_toggle_pause(void)
+{
+    if (!s_obd_running) {
+        return;
+    }
+    s_obd_paused = s_obd_paused ? 0u : 1u;
+    if (s_screen == UI_SNIFF_OBD) {
+        draw_sniff_run_bar(s_obd_paused);
+        sniff_set_run_status(s_obd_paused, s_obd_frame_count, "кадров");
+    }
+}
+
+static void obd_sniff_clear_view(void)
+{
+    if (!s_obd_running) {
+        return;
+    }
+    obd_log_clear();
+    if (s_screen == UI_SNIFF_OBD) {
+        obd_log_draw();
+        sniff_set_run_status(s_obd_paused, s_obd_frame_count, "кадров");
     }
 }
 
@@ -1278,13 +1489,19 @@ static void redraw_sniff_mb(void)
     update_mb_labels();
     ili9341_fill(COLOR_BLACK);
     draw_header("Сниффер Modbus");
-    draw_mb_setting_btn(&s_smb_baud, s_mb_baud_lbl, s_mb_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_fmt, s_mb_fmt_lbl, s_mb_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_run, s_smb_run_lbl, s_mb_running ? COLOR_RED : COLOR_GREEN);
-    draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-    ili9341_draw_str(8, 122, "лог: MBLOG.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
-    mb_log_draw();
-    set_status(s_mb_running ? "слушаю RS485..." : "настрой и Старт");
+    if (s_mb_running) {
+        draw_sniff_run_bar(s_mb_paused);
+        mb_log_draw();
+        sniff_set_run_status(s_mb_paused, s_mb_frame_count, "кадров");
+    } else {
+        draw_mb_setting_btn(&s_smb_baud, s_mb_baud_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_fmt, s_mb_fmt_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_run, s_smb_run_lbl, COLOR_GREEN);
+        draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
+        ili9341_draw_str(8, 122, "лог: MBLOG.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
+        mb_log_draw();
+        set_status("настрой и Старт");
+    }
 }
 
 static void redraw_sniff_uart(void)
@@ -1292,13 +1509,19 @@ static void redraw_sniff_uart(void)
     update_ua_labels();
     ili9341_fill(COLOR_BLACK);
     draw_header("Сниффер UART");
-    draw_mb_setting_btn(&s_smb_baud, s_ua_baud_lbl, s_ua_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_fmt, s_ua_fmt_lbl, s_ua_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_run, s_ua_run_lbl, s_ua_running ? COLOR_RED : COLOR_GREEN);
-    draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-    ili9341_draw_str(8, 122, "лог: UARTLOG.TXT  PA3 RX", COLOR_GRAY, COLOR_BLACK, 1);
-    ua_log_draw();
-    set_status(s_ua_running ? "слушаю UART..." : "настрой и Старт");
+    if (s_ua_running) {
+        draw_sniff_run_bar(s_ua_paused);
+        ua_log_draw();
+        sniff_set_run_status(s_ua_paused, s_ua_frame_count, "чанков");
+    } else {
+        draw_mb_setting_btn(&s_smb_baud, s_ua_baud_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_fmt, s_ua_fmt_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_run, s_ua_run_lbl, COLOR_GREEN);
+        draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
+        ili9341_draw_str(8, 122, "лог: UARTLOG.TXT  PA3 RX", COLOR_GRAY, COLOR_BLACK, 1);
+        ua_log_draw();
+        set_status("настрой и Старт");
+    }
 }
 
 static void redraw_sniff_i2c(void)
@@ -1306,13 +1529,19 @@ static void redraw_sniff_i2c(void)
     update_i2_labels();
     ili9341_fill(COLOR_BLACK);
     draw_header("Сниффер I2C");
-    draw_mb_setting_btn(&s_smb_baud, s_i2_filt_lbl, s_i2_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_fmt, s_i2_adr_lbl, s_i2_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_run, s_i2_run_lbl, s_i2_running ? COLOR_RED : COLOR_GREEN);
-    draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-    ili9341_draw_str(8, 122, "лог: I2CLOG.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
-    i2_log_draw();
-    set_status(s_i2_running ? "слушаю I2C..." : "фильтр / adr / Старт");
+    if (s_i2_running) {
+        draw_sniff_run_bar(s_i2_paused);
+        i2_log_draw();
+        sniff_set_run_status(s_i2_paused, s_i2_frame_count, "кадров");
+    } else {
+        draw_mb_setting_btn(&s_smb_baud, s_i2_filt_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_fmt, s_i2_adr_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_run, s_i2_run_lbl, COLOR_GREEN);
+        draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
+        ili9341_draw_str(8, 122, "лог: I2CLOG.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
+        i2_log_draw();
+        set_status("фильтр / adr / Старт");
+    }
 }
 
 static void redraw_sniff_can(void)
@@ -1320,13 +1549,19 @@ static void redraw_sniff_can(void)
     update_can_labels();
     ili9341_fill(COLOR_BLACK);
     draw_header("Сниффер CAN");
-    draw_mb_setting_btn(&s_smb_baud, s_can_rate_lbl, s_can_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_fmt, s_can_filt_lbl, s_can_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_run, s_can_run_lbl, s_can_running ? COLOR_RED : COLOR_GREEN);
-    draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-    ili9341_draw_str(8, 122, "лог: CANLOG.TXT  MCP2515", COLOR_GRAY, COLOR_BLACK, 1);
-    can_log_draw();
-    set_status(s_can_running ? "слушаю CAN..." : "bitrate / фильтр / Старт");
+    if (s_can_running) {
+        draw_sniff_run_bar(s_can_paused);
+        can_log_draw();
+        sniff_set_run_status(s_can_paused, s_can_frame_count, "кадров");
+    } else {
+        draw_mb_setting_btn(&s_smb_baud, s_can_rate_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_fmt, s_can_filt_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_run, s_can_run_lbl, COLOR_GREEN);
+        draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
+        ili9341_draw_str(8, 122, "лог: CANLOG.TXT  MCP2515", COLOR_GRAY, COLOR_BLACK, 1);
+        can_log_draw();
+        set_status("bitrate / фильтр / Старт");
+    }
 }
 
 static void redraw_sniff_obd(void)
@@ -1334,13 +1569,19 @@ static void redraw_sniff_obd(void)
     update_obd_labels();
     ili9341_fill(COLOR_BLACK);
     draw_header("Сниффер OBD");
-    draw_mb_setting_btn(&s_smb_baud, s_obd_rate_lbl, s_obd_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_fmt, s_obd_filt_lbl, s_obd_running ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_mb_setting_btn(&s_smb_run, s_obd_run_lbl, s_obd_running ? COLOR_RED : COLOR_GREEN);
-    draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-    ili9341_draw_str(8, 122, "лог: OBDLOG.TXT  7DF/7Ex", COLOR_GRAY, COLOR_BLACK, 1);
-    obd_log_draw();
-    set_status(s_obd_running ? "слушаю OBD..." : "bitrate / OBD|все / Старт");
+    if (s_obd_running) {
+        draw_sniff_run_bar(s_obd_paused);
+        obd_log_draw();
+        sniff_set_run_status(s_obd_paused, s_obd_frame_count, "кадров");
+    } else {
+        draw_mb_setting_btn(&s_smb_baud, s_obd_rate_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_fmt, s_obd_filt_lbl, COLOR_BLUE);
+        draw_mb_setting_btn(&s_smb_run, s_obd_run_lbl, COLOR_GREEN);
+        draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
+        ili9341_draw_str(8, 122, "лог: OBDLOG.TXT  7DF/7Ex", COLOR_GRAY, COLOR_BLACK, 1);
+        obd_log_draw();
+        set_status("bitrate / OBD|все / Старт");
+    }
 }
 
 static void redraw_scan_menu(void)
@@ -1686,7 +1927,15 @@ static void handle_touch(uint16_t x, uint16_t y)
     }
 
     if (s_screen == UI_SNIFF_MB) {
-        if (hit(&s_smb_baud, x, y)) {
+        if (s_mb_running) {
+            if (hit(&s_run_stop, x, y)) {
+                mb_sniff_toggle();
+            } else if (hit(&s_run_pause, x, y)) {
+                mb_sniff_toggle_pause();
+            } else if (hit(&s_run_clear, x, y)) {
+                mb_sniff_clear_view();
+            }
+        } else if (hit(&s_smb_baud, x, y)) {
             cycle_mb_baud();
         } else if (hit(&s_smb_fmt, x, y)) {
             cycle_mb_fmt();
@@ -1699,7 +1948,15 @@ static void handle_touch(uint16_t x, uint16_t y)
     }
 
     if (s_screen == UI_SNIFF_UART) {
-        if (hit(&s_smb_baud, x, y)) {
+        if (s_ua_running) {
+            if (hit(&s_run_stop, x, y)) {
+                ua_sniff_toggle();
+            } else if (hit(&s_run_pause, x, y)) {
+                ua_sniff_toggle_pause();
+            } else if (hit(&s_run_clear, x, y)) {
+                ua_sniff_clear_view();
+            }
+        } else if (hit(&s_smb_baud, x, y)) {
             cycle_mb_baud();
         } else if (hit(&s_smb_fmt, x, y)) {
             cycle_mb_fmt();
@@ -1712,7 +1969,15 @@ static void handle_touch(uint16_t x, uint16_t y)
     }
 
     if (s_screen == UI_SNIFF_I2C) {
-        if (hit(&s_smb_baud, x, y)) {
+        if (s_i2_running) {
+            if (hit(&s_run_stop, x, y)) {
+                i2_sniff_toggle();
+            } else if (hit(&s_run_pause, x, y)) {
+                i2_sniff_toggle_pause();
+            } else if (hit(&s_run_clear, x, y)) {
+                i2_sniff_clear_view();
+            }
+        } else if (hit(&s_smb_baud, x, y)) {
             cycle_i2_filter();
         } else if (hit(&s_smb_fmt, x, y)) {
             cycle_i2_adr_fmt();
@@ -1725,7 +1990,15 @@ static void handle_touch(uint16_t x, uint16_t y)
     }
 
     if (s_screen == UI_SNIFF_CAN) {
-        if (hit(&s_smb_baud, x, y)) {
+        if (s_can_running) {
+            if (hit(&s_run_stop, x, y)) {
+                can_sniff_toggle();
+            } else if (hit(&s_run_pause, x, y)) {
+                can_sniff_toggle_pause();
+            } else if (hit(&s_run_clear, x, y)) {
+                can_sniff_clear_view();
+            }
+        } else if (hit(&s_smb_baud, x, y)) {
             cycle_can_rate();
         } else if (hit(&s_smb_fmt, x, y)) {
             cycle_can_filt();
@@ -1738,7 +2011,15 @@ static void handle_touch(uint16_t x, uint16_t y)
     }
 
     if (s_screen == UI_SNIFF_OBD) {
-        if (hit(&s_smb_baud, x, y)) {
+        if (s_obd_running) {
+            if (hit(&s_run_stop, x, y)) {
+                obd_sniff_toggle();
+            } else if (hit(&s_run_pause, x, y)) {
+                obd_sniff_toggle_pause();
+            } else if (hit(&s_run_clear, x, y)) {
+                obd_sniff_clear_view();
+            }
+        } else if (hit(&s_smb_baud, x, y)) {
             cycle_obd_rate();
         } else if (hit(&s_smb_fmt, x, y)) {
             cycle_obd_filt();
@@ -1821,26 +2102,31 @@ bool ui_init(void)
     s_mb_baud_idx = baud_index_of(SNIFF_RS485_BAUD);
     s_mb_fmt_idx = (uint8_t)SNIFF_UART_8N1;
     s_mb_running = 0;
+    s_mb_paused = 0;
     s_mb_channels_saved = 0;
     mb_log_clear();
     s_ua_baud_idx = baud_index_of(SNIFF_USART_BAUD);
     s_ua_fmt_idx = (uint8_t)SNIFF_UART_8N1;
     s_ua_running = 0;
+    s_ua_paused = 0;
     s_ua_channels_saved = 0;
     ua_log_clear();
     s_i2_filter = 0;
     s_i2_adr_fmt = 0;
     s_i2_running = 0;
+    s_i2_paused = 0;
     s_i2_channels_saved = 0;
     i2_log_clear();
     s_can_rate_idx = can_rate_index_of(SNIFF_CAN_BITRATE);
     s_can_filt = 0;
     s_can_running = 0;
+    s_can_paused = 0;
     s_can_channels_saved = 0;
     can_log_clear();
     s_obd_rate_idx = 1; /* 500k */
     s_obd_filt = 0;
     s_obd_running = 0;
+    s_obd_paused = 0;
     s_obd_channels_saved = 0;
     obd_log_clear();
     s_last_touch_ms = 0;
@@ -1870,35 +2156,61 @@ void ui_poll(void)
 
     handle_key();
 
-    if (s_screen == UI_SNIFF_MB && s_mb_log.dirty) {
-        mb_log_draw();
-        char st[48];
-        snprintf(st, sizeof(st), "кадров: %u", (unsigned)s_mb_frame_count);
-        set_status(st);
+    /* Обновление лога и статуса сниффера */
+    if (s_screen == UI_SNIFF_MB && s_mb_running) {
+        bool need_st = (now - s_last_status_ms > 1000u);
+        if (s_mb_log.dirty) {
+            mb_log_draw();
+            need_st = true;
+        }
+        if (need_st) {
+            s_last_status_ms = now;
+            sniff_set_run_status(s_mb_paused, s_mb_frame_count, "кадров");
+        }
     }
-    if (s_screen == UI_SNIFF_UART && s_ua_log.dirty) {
-        ua_log_draw();
-        char st[48];
-        snprintf(st, sizeof(st), "чанков: %u", (unsigned)s_ua_frame_count);
-        set_status(st);
+    if (s_screen == UI_SNIFF_UART && s_ua_running) {
+        bool need_st = (now - s_last_status_ms > 1000u);
+        if (s_ua_log.dirty) {
+            ua_log_draw();
+            need_st = true;
+        }
+        if (need_st) {
+            s_last_status_ms = now;
+            sniff_set_run_status(s_ua_paused, s_ua_frame_count, "чанков");
+        }
     }
-    if (s_screen == UI_SNIFF_I2C && s_i2_log.dirty) {
-        i2_log_draw();
-        char st[48];
-        snprintf(st, sizeof(st), "кадров: %u", (unsigned)s_i2_frame_count);
-        set_status(st);
+    if (s_screen == UI_SNIFF_I2C && s_i2_running) {
+        bool need_st = (now - s_last_status_ms > 1000u);
+        if (s_i2_log.dirty) {
+            i2_log_draw();
+            need_st = true;
+        }
+        if (need_st) {
+            s_last_status_ms = now;
+            sniff_set_run_status(s_i2_paused, s_i2_frame_count, "кадров");
+        }
     }
-    if (s_screen == UI_SNIFF_CAN && s_can_log.dirty) {
-        can_log_draw();
-        char st[48];
-        snprintf(st, sizeof(st), "кадров: %u", (unsigned)s_can_frame_count);
-        set_status(st);
+    if (s_screen == UI_SNIFF_CAN && s_can_running) {
+        bool need_st = (now - s_last_status_ms > 1000u);
+        if (s_can_log.dirty) {
+            can_log_draw();
+            need_st = true;
+        }
+        if (need_st) {
+            s_last_status_ms = now;
+            sniff_set_run_status(s_can_paused, s_can_frame_count, "кадров");
+        }
     }
-    if (s_screen == UI_SNIFF_OBD && s_obd_log.dirty) {
-        obd_log_draw();
-        char st[48];
-        snprintf(st, sizeof(st), "кадров: %u", (unsigned)s_obd_frame_count);
-        set_status(st);
+    if (s_screen == UI_SNIFF_OBD && s_obd_running) {
+        bool need_st = (now - s_last_status_ms > 1000u);
+        if (s_obd_log.dirty) {
+            obd_log_draw();
+            need_st = true;
+        }
+        if (need_st) {
+            s_last_status_ms = now;
+            sniff_set_run_status(s_obd_paused, s_obd_frame_count, "кадров");
+        }
     }
 
     static uint32_t s_last_poll_ms;
