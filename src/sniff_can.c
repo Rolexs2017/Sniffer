@@ -38,6 +38,19 @@ extern SPI_HandleTypeDef hspi1;
 static bool s_enabled = true;
 static bool s_present;
 static uint32_t s_bitrate = SNIFF_CAN_BITRATE;
+static sniff_can_frame_fn s_frame_hook;
+
+#define CAN_RING_N  16u
+typedef struct {
+    uint32_t id;
+    uint8_t  dlc;
+    uint8_t  flags; /* bit0=ext bit1=rtr */
+    uint8_t  data[8];
+} can_ring_t;
+static can_ring_t s_ring[CAN_RING_N];
+static volatile uint8_t s_ring_w;
+static volatile uint8_t s_ring_r;
+static volatile uint8_t s_ring_n;
 
 static void cs_low(void)
 {
@@ -184,6 +197,7 @@ bool sniff_can_init(uint32_t bitrate)
         }
     }
     s_present = true;
+    s_ring_w = s_ring_r = s_ring_n = 0;
 
     mcp_set_bitrate(bitrate);
 
@@ -213,9 +227,59 @@ void sniff_can_set_bitrate(uint32_t bitrate)
     mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, MCP_REQOP_LISTEN);
 }
 
+uint32_t sniff_can_get_bitrate(void)
+{
+    return s_bitrate;
+}
+
+bool sniff_can_is_present(void)
+{
+    return s_present;
+}
+
+void sniff_can_set_frame_hook(sniff_can_frame_fn fn)
+{
+    s_frame_hook = fn;
+}
+
 void sniff_can_enable(bool on)
 {
     s_enabled = on && s_present;
+}
+
+static void ring_push(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
+{
+    if (s_ring_n >= CAN_RING_N) {
+        return;
+    }
+    can_ring_t *f = &s_ring[s_ring_w];
+    f->id = id;
+    f->dlc = dlc > 8 ? 8 : dlc;
+    f->flags = 0;
+    if (ext) {
+        f->flags |= 1u;
+    }
+    if (rtr) {
+        f->flags |= 2u;
+    }
+    if (f->dlc && data) {
+        memcpy(f->data, data, f->dlc);
+    }
+    s_ring_w = (uint8_t)((s_ring_w + 1u) % CAN_RING_N);
+    s_ring_n++;
+}
+
+static void drain_hooks(void)
+{
+    while (s_ring_n > 0) {
+        can_ring_t f = s_ring[s_ring_r];
+        s_ring_r = (uint8_t)((s_ring_r + 1u) % CAN_RING_N);
+        s_ring_n--;
+        if (s_frame_hook) {
+            s_frame_hook(f.id, (f.flags & 1u) != 0, (f.flags & 2u) != 0,
+                         f.dlc, f.data);
+        }
+    }
 }
 
 void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
@@ -240,9 +304,12 @@ void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t
         flags |= FP_CAN_FLAG_RTR;
     }
     (void)sniff_queue_push(FP_TYPE_CAN, flags, payload, (uint16_t)(4u + n));
+    if (s_frame_hook) {
+        ring_push(id, ext, rtr, n, data);
+    }
 }
 
-void sniff_can_poll(void)
+static void poll_hw(void)
 {
     if (!s_enabled || !s_present) {
         return;
@@ -258,8 +325,14 @@ void sniff_can_poll(void)
     }
 }
 
-/* Called from HAL_GPIO_EXTI_Callback on MCP INT */
+void sniff_can_poll(void)
+{
+    poll_hw();
+    drain_hooks();
+}
+
+/* Called from HAL_GPIO_EXTI_Callback on MCP INT — без UI-hook (flash unsafe) */
 void sniff_can_on_int(void)
 {
-    sniff_can_poll();
+    poll_hw();
 }

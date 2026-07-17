@@ -23,6 +23,11 @@ void sniff_i2c_on_sda_edge(bool sda_now, bool scl_high);
 void sniff_i2c_pins_to_idle(void);
 void sniff_i2c_pins_to_exti(void);
 
+/* UI hook: вызывается из sniff_i2c_poll (не из EXTI) */
+typedef void (*sniff_i2c_frame_fn)(uint8_t addr, bool is_read,
+                                   const uint8_t *data, uint16_t len, uint8_t flags);
+void sniff_i2c_set_frame_hook(sniff_i2c_frame_fn fn);
+
 #ifdef __cplusplus
 }
 #endif

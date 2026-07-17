@@ -22,6 +22,7 @@ extern UART_HandleTypeDef huart6;
 
 static uint8_t s_channels = SNIFF_DEFAULT_CHANNELS;
 static uint32_t s_usart_baud = SNIFF_USART_BAUD;
+static sniff_uart_format_t s_usart_fmt = SNIFF_UART_8N1;
 static uint32_t s_rs485_baud = SNIFF_RS485_BAUD;
 static sniff_uart_format_t s_rs485_fmt = SNIFF_UART_8N1;
 static uint32_t s_can_bitrate = SNIFF_CAN_BITRATE;
@@ -79,7 +80,7 @@ static void on_cmd(uint8_t cmd, const uint8_t *payload, uint16_t len)
     case FP_CMD_SET_USART_BAUD:
         if (len >= 4) {
             memcpy(&s_usart_baud, payload, 4);
-            sniff_usart_set_baud(s_usart_baud);
+            sniff_usart_set_config(s_usart_baud, s_usart_fmt);
             (void)sniff_usart_init(s_usart_baud);
             uart_start_it();
         }
@@ -170,6 +171,7 @@ void sniff_app_init(void)
         (void)sniff_can_init(s_can_bitrate);
     }
     if (s_channels & SNIFF_CH_USART) {
+        sniff_usart_set_config(s_usart_baud, s_usart_fmt);
         (void)sniff_usart_init(s_usart_baud);
     }
     if (s_channels & SNIFF_CH_RS485) {
@@ -252,6 +254,41 @@ uint8_t sniff_app_rs485_format(void)
     return (uint8_t)s_rs485_fmt;
 }
 
+void sniff_app_set_usart_config(uint32_t baud, uint8_t format)
+{
+    s_usart_baud = baud ? baud : SNIFF_USART_BAUD;
+    if (format > (uint8_t)SNIFF_UART_8N2) {
+        format = (uint8_t)SNIFF_UART_8N1;
+    }
+    s_usart_fmt = (sniff_uart_format_t)format;
+    sniff_usart_set_config(s_usart_baud, s_usart_fmt);
+    uart_start_it();
+}
+
+uint32_t sniff_app_usart_baud(void)
+{
+    return s_usart_baud;
+}
+
+uint8_t sniff_app_usart_format(void)
+{
+    return (uint8_t)s_usart_fmt;
+}
+
+void sniff_app_set_can_bitrate(uint32_t bitrate)
+{
+    s_can_bitrate = bitrate ? bitrate : SNIFF_CAN_BITRATE;
+    sniff_can_set_bitrate(s_can_bitrate);
+    if ((s_channels & SNIFF_CH_CAN) != 0) {
+        (void)sniff_can_init(s_can_bitrate);
+    }
+}
+
+uint32_t sniff_app_can_bitrate(void)
+{
+    return s_can_bitrate;
+}
+
 void sniff_app_on_usb_rx(const uint8_t *data, uint32_t len)
 {
     fp_parser_feed(data, len);
@@ -269,6 +306,7 @@ void sniff_app_set_channels(uint8_t channels)
         (void)sniff_can_init(s_can_bitrate);
     }
     if ((s_channels & SNIFF_CH_USART) != 0) {
+        sniff_usart_set_config(s_usart_baud, s_usart_fmt);
         (void)sniff_usart_init(s_usart_baud);
     }
     if ((s_channels & SNIFF_CH_RS485) != 0) {
