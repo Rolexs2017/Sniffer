@@ -11,6 +11,7 @@ from .map_regs import parse_map_i2c, parse_map_mb
 from .modbus import parse_modbus
 from .obd import parse_obd
 from .uart import parse_uart
+from ..snf import decrypt_snf, is_snf_bytes, is_snf_path
 
 __all__ = [
     "Protocol",
@@ -18,11 +19,15 @@ __all__ = [
     "detect_protocol",
     "load_log_file",
     "parse_text",
+    "read_text",
 ]
 
 
 def read_text(path: str | Path) -> str:
-    data = Path(path).read_bytes()
+    path = Path(path)
+    data = path.read_bytes()
+    if is_snf_path(path) or is_snf_bytes(data):
+        data = decrypt_snf(data)
     for enc in ("utf-8", "utf-8-sig", "cp1251", "latin-1"):
         try:
             return data.decode(enc)

@@ -8,12 +8,19 @@ from .base import Protocol
 
 _NAME_MAP = {
     "CANLOG.TXT": Protocol.CAN,
+    "CANLOG.SNF": Protocol.CAN,
     "MBLOG.TXT": Protocol.MODBUS,
+    "MBLOG.SNF": Protocol.MODBUS,
     "UARTLOG.TXT": Protocol.UART,
+    "UARTLOG.SNF": Protocol.UART,
     "I2CLOG.TXT": Protocol.I2C,
+    "I2CLOG.SNF": Protocol.I2C,
     "OBDLOG.TXT": Protocol.OBD,
+    "OBDLOG.SNF": Protocol.OBD,
     "MBMAP.TXT": Protocol.MAP_MB,
+    "MBMAP.SNF": Protocol.MAP_MB,
     "I2CMAP.TXT": Protocol.MAP_I2C,
+    "I2CMAP.SNF": Protocol.MAP_I2C,
 }
 
 _SESSION_RE = re.compile(

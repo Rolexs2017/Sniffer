@@ -51,3 +51,12 @@ class FilterBar(QWidget):
     def focus_search(self) -> None:
         self.search.setFocus()
         self.search.selectAll()
+
+    def set_search_text(self, text: str, *, focus: bool = True) -> None:
+        self.search.setText(text)
+        if focus:
+            self.search.setFocus()
+            self.search.selectAll()
+
+    def search_text(self) -> str:
+        return self.search.text()

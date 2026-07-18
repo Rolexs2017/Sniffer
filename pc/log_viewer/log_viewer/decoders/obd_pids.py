@@ -186,7 +186,7 @@ def decode_obd_frame(
         except Exception as e:
             lines.append(f"  ошибка декода: {e}")
     elif pid_i is not None and pid_i not in PID_DB:
-        lines.append("  PID нет во встроенной базе")
+        lines.append("  PID нет во встроенной базе (можно расширить plugins)")
     elif not value_bytes and svc_i is not None and svc_i < 0x40:
         lines.append("  запрос (нет value bytes)")
 

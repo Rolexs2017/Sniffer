@@ -22,6 +22,7 @@
 #include "obd_decode.h"
 #include "ui_settings.h"
 #include "ui_session.h"
+#include "snf_crypto.h"
 #include "capture_policy.h"
 #include "sys_status.h"
 #include "hw_test.h"
@@ -116,7 +117,8 @@ static const btn_t s_set_test   = { 10, 120, 145, 28, "Тест" };
 static const btn_t s_set_idle   = { 165, 120, 145, 28, NULL };
 static const btn_t s_set_scan   = { 10, 152, 145, 28, NULL };
 static const btn_t s_set_usb_ro = { 165, 152, 145, 28, NULL };
-static const btn_t s_set_trig   = { 10, 184, 300, 28, NULL };
+static const btn_t s_set_trig   = { 10, 184, 145, 28, NULL };
+static const btn_t s_set_logfmt = { 165, 184, 145, 28, NULL };
 static const btn_t s_aux_back   = { 10, 200, 300, 32, "Назад" };
 
 static const btn_t s_sniff_can  = { 10,  40, 145, 36, "CAN" };
@@ -205,13 +207,20 @@ static const btn_t s_log_back = { 234, 200, 76, 32, "Назад" };
 static uint8_t s_log_view_chunk[LOG_VIEW_CHUNK];
 
 static const char *const s_log_names[] = {
+    "MBLOG.SNF",
     "MBLOG.TXT",
+    "UARTLOG.SNF",
     "UARTLOG.TXT",
+    "I2CLOG.SNF",
     "I2CLOG.TXT",
+    "CANLOG.SNF",
     "CANLOG.TXT",
+    "OBDLOG.SNF",
     "OBDLOG.TXT",
+    "I2CMAP.SNF",
     "I2CMAP.TXT",
-    "MBMAP.TXT"
+    "MBMAP.SNF",
+    "MBMAP.TXT",
 };
 #define LOG_FILE_COUNT  (sizeof(s_log_names) / sizeof(s_log_names[0]))
 
@@ -288,8 +297,15 @@ static char s_set_idle_lbl[24];
 static char s_set_scan_lbl[24];
 static char s_set_usb_lbl[24];
 static char s_set_trig_lbl[32];
+static char s_set_logfmt_lbl[24];
 static char s_obd_live[40];
 static ui_settings_t s_settings;
+
+/** Имя лога/карты 8.3 по режиму SNF/TXT из настроек. */
+static void log_name_active(char out[13], const char *stem)
+{
+    snf_build_name(out, stem, s_settings.log_plain_txt != 0u);
+}
 
 static const uint8_t s_bl_levels[] = { 20u, 40u, 60u, 80u, 100u };
 #define BL_LEVEL_COUNT  (sizeof(s_bl_levels) / sizeof(s_bl_levels[0]))
@@ -863,12 +879,16 @@ static void mb_sniff_start(void)
             return;
         }
         sniff_ui_stop_all();
-        if (!ui_session_begin("MBLOG.TXT", "Modbus", p)) {
-            cap_session_begin();
-            {
-                char st[40];
-                snprintf(st, sizeof(st), "live! %s", storage_log_last_error());
-                set_status(st);
+        {
+            char logn[13];
+            log_name_active(logn, "MBLOG");
+            if (!ui_session_begin(logn, "Modbus", p)) {
+                cap_session_begin();
+                {
+                    char st[40];
+                    snprintf(st, sizeof(st), "live! %s", storage_log_last_error());
+                    set_status(st);
+                }
             }
         }
     }
@@ -1049,9 +1069,13 @@ static void ua_sniff_start(void)
             return;
         }
         sniff_ui_stop_all();
-        if (!ui_session_begin("UARTLOG.TXT", "UART", p)) {
-            set_status("ошибка файла лога");
-            return;
+        {
+            char logn[13];
+            log_name_active(logn, "UARTLOG");
+            if (!ui_session_begin(logn, "UART", p)) {
+                set_status("ошибка файла лога");
+                return;
+            }
         }
     }
     sniff_queue_clear_stats();
@@ -1251,13 +1275,17 @@ static void i2_sniff_start(void)
             return;
         }
         sniff_ui_stop_all();
-        if (!ui_session_begin("I2CLOG.TXT", "I2C", p)) {
-            /* Живой экран без файла — опрос шины не нужен для старта */
-            cap_session_begin();
-            {
-                char st[40];
-                snprintf(st, sizeof(st), "live! %s", storage_log_last_error());
-                set_status(st);
+        {
+            char logn[13];
+            log_name_active(logn, "I2CLOG");
+            if (!ui_session_begin(logn, "I2C", p)) {
+                /* Живой экран без файла — опрос шины не нужен для старта */
+                cap_session_begin();
+                {
+                    char st[40];
+                    snprintf(st, sizeof(st), "live! %s", storage_log_last_error());
+                    set_status(st);
+                }
             }
         }
     }
@@ -1453,8 +1481,10 @@ static void can_sniff_start(void)
     update_can_labels();
     {
         char p[40];
+        char logn[13];
         snprintf(p, sizeof(p), "%s filt=%s", s_can_rate_lbl, s_can_filt_lbl);
-        if (!ui_session_begin("CANLOG.TXT", "CAN", p)) {
+        log_name_active(logn, "CANLOG");
+        if (!ui_session_begin(logn, "CAN", p)) {
             set_status("ошибка файла лога");
             return;
         }
@@ -1736,8 +1766,10 @@ static void obd_sniff_start(void)
     update_obd_labels();
     {
         char p[40];
+        char logn[13];
         snprintf(p, sizeof(p), "%s filt=%s", s_obd_rate_lbl, s_obd_filt_lbl);
-        if (!ui_session_begin("OBDLOG.TXT", "OBD/UDS", p)) {
+        log_name_active(logn, "OBDLOG");
+        if (!ui_session_begin(logn, "OBD/UDS", p)) {
             set_status("ошибка файла лога");
             return;
         }
@@ -2338,16 +2370,18 @@ static void log_list_format_row(uint8_t slot, uint8_t idx)
     }
     if (s_log_exist_cache[idx]) {
         uint32_t sz = s_log_size_cache[idx];
+        const char *mark = snf_name_is_snf(s_log_names[idx]) ? "*" : " ";
         if (sz >= 1024u) {
             snprintf(s_log_item_lbl[slot], sizeof(s_log_item_lbl[slot]),
-                     "%s  %luK", s_log_names[idx], (unsigned long)(sz / 1024u));
+                     "%s%s %luK", mark, s_log_names[idx], (unsigned long)(sz / 1024u));
         } else {
             snprintf(s_log_item_lbl[slot], sizeof(s_log_item_lbl[slot]),
-                     "%s  %luB", s_log_names[idx], (unsigned long)sz);
+                     "%s%s %luB", mark, s_log_names[idx], (unsigned long)sz);
         }
     } else {
+        const char *mark = snf_name_is_snf(s_log_names[idx]) ? "*" : " ";
         snprintf(s_log_item_lbl[slot], sizeof(s_log_item_lbl[slot]),
-                 "%s  —", s_log_names[idx]);
+                 "%s%s —", mark, s_log_names[idx]);
     }
 }
 
@@ -2573,6 +2607,8 @@ static void update_settings_labels(void)
              s_settings.usb_readonly ? "RO" : "RW");
     snprintf(s_set_trig_lbl, sizeof(s_set_trig_lbl), "Tr %u/%u",
              (unsigned)s_settings.trig_stop_frames, (unsigned)s_settings.trig_stop_ms);
+    snprintf(s_set_logfmt_lbl, sizeof(s_set_logfmt_lbl), "Лог %s",
+             s_settings.log_plain_txt ? "TXT" : "SNF");
 }
 
 static void apply_bl_idx(void)
@@ -2689,6 +2725,7 @@ static void redraw_settings(void)
     draw_mb_setting_btn(&s_set_scan, s_set_scan_lbl, COLOR_BLUE);
     draw_mb_setting_btn(&s_set_usb_ro, s_set_usb_lbl, COLOR_BLUE);
     draw_mb_setting_btn(&s_set_trig, s_set_trig_lbl, COLOR_BLUE);
+    draw_mb_setting_btn(&s_set_logfmt, s_set_logfmt_lbl, COLOR_BLUE);
     draw_button(&s_set_back, COLOR_DKGRAY, COLOR_WHITE);
     set_status("настройки сохраняются при выходе");
 }
@@ -3012,7 +3049,7 @@ static void redraw_sniff_mb(void)
         draw_mb_setting_btn(&s_smb_run, s_smb_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: MBLOG.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: MBLOG.SNF/.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
         mb_log_draw();
         set_status("настрой и Старт");
     }
@@ -3033,7 +3070,7 @@ static void redraw_sniff_uart(void)
         draw_mb_setting_btn(&s_smb_run, s_ua_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: UARTLOG.TXT  PA3 RX", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: UARTLOG.SNF/.TXT  PA3 RX", COLOR_GRAY, COLOR_BLACK, 1);
         ua_log_draw();
         set_status("настрой и Старт");
     }
@@ -3054,7 +3091,7 @@ static void redraw_sniff_i2c(void)
         draw_mb_setting_btn(&s_smb_run, s_i2_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: I2CLOG.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: I2CLOG.SNF/.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
         i2_log_draw();
         set_status("фильтр / adr / Старт");
     }
@@ -3075,7 +3112,7 @@ static void redraw_sniff_can(void)
         draw_mb_setting_btn(&s_smb_run, s_can_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: CANLOG.TXT  MCP2515", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: CANLOG.SNF/.TXT  MCP2515", COLOR_GRAY, COLOR_BLACK, 1);
         can_log_draw();
         set_status("bitrate / фильтр / Старт");
     }
@@ -3098,7 +3135,7 @@ static void redraw_sniff_obd(void)
         draw_mb_setting_btn(&s_smb_run, s_obd_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: OBDLOG.TXT  ISO-TP+UDS", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: OBDLOG.SNF/.TXT  ISO-TP+UDS", COLOR_GRAY, COLOR_BLACK, 1);
         obd_log_draw();
         set_status("bitrate / OBD|все / Старт");
     }
@@ -3332,8 +3369,10 @@ static void redraw_scan_map(bool i2c)
 static bool map_save_i2c(void)
 {
     char line[128];
+    char logn[13];
     uint16_t start = map_i2c_start();
-    if (!storage_log_begin("I2CMAP.TXT")) {
+    log_name_active(logn, "I2CMAP");
+    if (!storage_log_begin(logn)) {
         return false;
     }
     snprintf(line, sizeof(line),
@@ -3388,6 +3427,7 @@ static bool map_save_i2c(void)
 static bool map_save_mb(void)
 {
     char line[96];
+    char logn[13];
     const char *t = "H";
     if (s_map_mb_type == (uint8_t)SCAN_MB_MAP_INPUT) {
         t = "I";
@@ -3395,7 +3435,8 @@ static bool map_save_mb(void)
         t = "C";
     }
     uint16_t start = map_mb_start();
-    if (!storage_log_begin("MBMAP.TXT")) {
+    log_name_active(logn, "MBMAP");
+    if (!storage_log_begin(logn)) {
         return false;
     }
     snprintf(line, sizeof(line),
@@ -4064,6 +4105,9 @@ static void handle_touch(uint16_t x, uint16_t y)
             redraw_settings();
         } else if (hit(&s_set_trig, x, y)) {
             cycle_trigger();
+        } else if (hit(&s_set_logfmt, x, y)) {
+            s_settings.log_plain_txt = s_settings.log_plain_txt ? 0u : 1u;
+            redraw_settings();
         } else if (hit(&s_set_back, x, y)) {
             leave_settings();
         }

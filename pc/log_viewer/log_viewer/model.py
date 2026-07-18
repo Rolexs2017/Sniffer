@@ -93,7 +93,17 @@ def hex_to_ascii(hex_str: str) -> str:
     return "".join(out)
 
 
-def format_hex_dump(hex_str: str, width: int = 16) -> str:
+def hex_to_rtu(hex_str: str) -> str:
+    """Бинарный вид RTU: байты через пробел (48 65 6C …)."""
+    hx = "".join(c for c in hex_str if c in "0123456789abcdefABCDEF").upper()
+    if len(hx) % 2:
+        hx = hx[:-1]
+    if not hx:
+        return ""
+    return " ".join(hx[i : i + 2] for i in range(0, len(hx), 2))
+
+
+def format_hex_dump(hex_str: str, width: int = 16, *, ascii_as_rtu: bool = False) -> str:
     hx = "".join(c for c in hex_str if c in "0123456789abcdefABCDEF").upper()
     if len(hx) % 2:
         hx = hx[:-1]
@@ -104,8 +114,11 @@ def format_hex_dump(hex_str: str, width: int = 16) -> str:
         chunk = hx[off * 2 : (off + width) * 2]
         bytes_list = [chunk[i : i + 2] for i in range(0, len(chunk), 2)]
         hex_part = " ".join(bytes_list)
-        ascii_part = hex_to_ascii(chunk)
-        lines.append(f"{off:04X}: {hex_part:<{width * 3}} |{ascii_part}|")
+        if ascii_as_rtu:
+            side = " ".join(bytes_list)
+        else:
+            side = hex_to_ascii(chunk)
+        lines.append(f"{off:04X}: {hex_part:<{width * 3}} |{side}|")
     return "\n".join(lines)
 
 
@@ -117,6 +130,7 @@ class LogTableModel(QAbstractTableModel):
         self._pairs: dict[int, int] = {}
         self._highlight: set[int] = set()
         self._decode_cache: dict[int, str] = {}
+        self._ascii_as_rtu = False
 
     def set_result(self, result: ParseResult | None) -> None:
         self.beginResetModel()
@@ -124,11 +138,33 @@ class LogTableModel(QAbstractTableModel):
         self._pairs = build_pairs(result) if result else {}
         self._highlight = set()
         self._decode_cache = {}
+        self._ascii_as_rtu = False
         if result:
             self._cols = COLUMNS.get(result.protocol, COLUMNS[Protocol.UNKNOWN])
         else:
             self._cols = COLUMNS[Protocol.UNKNOWN]
         self.endResetModel()
+
+    @property
+    def ascii_as_rtu(self) -> bool:
+        return self._ascii_as_rtu
+
+    def toggle_ascii_rtu(self) -> bool:
+        """ASCII ↔ RTU. True = сейчас RTU."""
+        self._ascii_as_rtu = not self._ascii_as_rtu
+        if self.rowCount() and self.columnCount():
+            # обновить заголовок и ячейки ascii
+            self.headerDataChanged.emit(Qt.Horizontal, 0, self.columnCount() - 1)
+            left = self.index(0, 0)
+            right = self.index(self.rowCount() - 1, self.columnCount() - 1)
+            self.dataChanged.emit(left, right, [Qt.DisplayRole, Qt.ToolTipRole])
+        return self._ascii_as_rtu
+
+    def ascii_column(self) -> int:
+        for i, (key, _) in enumerate(self._cols):
+            if key == "ascii":
+                return i
+        return -1
 
     def set_decode_summaries(self, summaries: dict[int, str]) -> None:
         """Краткие строки декода для колонки «Декод»."""
@@ -175,10 +211,15 @@ class LogTableModel(QAbstractTableModel):
         return len(self._cols)
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
-        if role != Qt.DisplayRole or orientation != Qt.Horizontal:
+        if orientation != Qt.Horizontal or not (0 <= section < len(self._cols)):
             return None
-        if 0 <= section < len(self._cols):
-            return self._cols[section][1]
+        key, title = self._cols[section]
+        if role == Qt.DisplayRole:
+            if key == "ascii":
+                return "RTU" if self._ascii_as_rtu else "ASCII"
+            return title
+        if role == Qt.ToolTipRole and key == "ascii":
+            return "Клик: переключить ASCII ↔ RTU"
         return None
 
     def data(self, index: QModelIndex, role=Qt.DisplayRole):
@@ -230,6 +271,11 @@ class LogTableModel(QAbstractTableModel):
         if key == "data":
             return rec.payload_hex
         if key == "ascii":
+            if self._ascii_as_rtu:
+                # RTU: байты из payload; если только поле ascii из MAP — из hex data
+                if rec.payload_hex:
+                    return hex_to_rtu(rec.payload_hex)
+                return ""
             if "ascii" in rec.fields:
                 return str(rec.fields["ascii"])
             return hex_to_ascii(rec.payload_hex)
@@ -256,6 +302,15 @@ class LogTableModel(QAbstractTableModel):
         if rec.kind == "other":
             return QBrush(_OTHER)
         return QBrush(_RX)
+
+    def flags(self, index: QModelIndex):
+        if not index.isValid():
+            return Qt.NoItemFlags
+        # Editable только чтобы открыть read-only редактор для выделения текста
+        return Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable
+
+    def setData(self, index: QModelIndex, value, role=Qt.EditRole) -> bool:
+        return False
 
 
 class LogFilterProxy(QSortFilterProxyModel):

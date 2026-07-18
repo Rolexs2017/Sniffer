@@ -7,6 +7,8 @@
 #include "storage_owner.h"
 #include "w25q128.h"
 #include "watchdog.h"
+#include "snf_crypto.h"
+#include "main.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -54,16 +56,29 @@ static uint8_t  s_ro_seek_valid;
 
 static uint8_t  s_ro_secbuf[STORAGE_MSC_BLOCK_SIZE];
 
-/* Лог-файлы протоколов (по одному) + дампы карт. */
-static const char *const s_log_bases[] = {
-    "MBLOG.TXT",
-    "UARTLOG.TXT",
-    "I2CLOG.TXT",
-    "CANLOG.TXT",
-    "OBDLOG.TXT",
-    "I2CMAP.TXT",
-    "MBMAP.TXT",
+/* Стемы логов/карт (без расширения) — seed создаёт и .SNF, и .TXT */
+static const char *const s_log_stems[] = {
+    "MBLOG",
+    "UARTLOG",
+    "I2CLOG",
+    "CANLOG",
+    "OBDLOG",
+    "I2CMAP",
+    "MBMAP",
 };
+
+/* Состояние AES-CTR для открытого .SNF */
+static uint8_t     s_snf_active;
+static snf_header_t s_snf_hdr;
+static uint8_t     s_snf_key[SNF_KEY_SIZE];
+static uint32_t    s_snf_plain; /* байт plaintext уже записано */
+
+static bool log_ensure_cluster(void);
+static bool log_truncate_open(void);
+static bool write_raw_direct(const void *data, uint16_t len);
+static void snf_fill_iv(uint8_t iv[SNF_IV_SIZE]);
+static bool snf_flush_header(bool restore_pos);
+static bool snf_load_existing_header(void);
 
 static void put_u16(uint8_t *p, uint16_t v)
 {
@@ -477,7 +492,10 @@ const char *storage_log_last_error(void)
 
 uint32_t storage_log_size(void)
 {
-    return s_log.open ? s_log.file_size : 0u;
+    if (!s_log.open) {
+        return 0u;
+    }
+    return s_snf_active ? s_snf_plain : s_log.file_size;
 }
 
 bool storage_log_delete(const char *name_8_3)
@@ -506,9 +524,16 @@ bool storage_log_clear_all(void)
     if (!storage_msc_ensure_fat16() || !log_load_bpb()) {
         return false;
     }
-    for (unsigned i = 0; i < sizeof(s_log_bases) / sizeof(s_log_bases[0]); i++) {
+    for (unsigned i = 0; i < sizeof(s_log_stems) / sizeof(s_log_stems[0]); i++) {
+        char name[13];
         char name11[11];
-        parse_name_83(s_log_bases[i], name11);
+        snf_build_name(name, s_log_stems[i], false);
+        parse_name_83(name, name11);
+        if (!delete_by_name11(name11)) {
+            return false;
+        }
+        snf_build_name(name, s_log_stems[i], true);
+        parse_name_83(name, name11);
         if (!delete_by_name11(name11)) {
             return false;
         }
@@ -539,12 +564,16 @@ bool storage_log_seed_empty(void)
     if (s_log.open) {
         (void)storage_log_end();
     }
-    for (unsigned i = 0; i < sizeof(s_log_bases) / sizeof(s_log_bases[0]); i++) {
+    for (unsigned i = 0; i < sizeof(s_log_stems) / sizeof(s_log_stems[0]); i++) {
+        char name[13];
         watchdog_kick();
-        if (!storage_log_begin(s_log_bases[i])) {
+        snf_build_name(name, s_log_stems[i], false);
+        if (!storage_log_begin(name) || !storage_log_end()) {
             return false;
         }
-        if (!storage_log_end()) {
+        watchdog_kick();
+        snf_build_name(name, s_log_stems[i], true);
+        if (!storage_log_begin(name) || !storage_log_end()) {
             return false;
         }
     }
@@ -657,9 +686,49 @@ bool storage_log_begin(const char *name_8_3)
 
     s_log.open = 1;
     s_log.committed_size = s_log.file_size;
+    s_snf_active = 0;
+    s_snf_plain = 0;
+    if (snf_name_is_snf(name_8_3)) {
+        s_snf_active = 1;
+        if (s_log.file_size == 0u) {
+            uint8_t iv[SNF_IV_SIZE];
+            snf_fill_iv(iv);
+            snf_header_init(&s_snf_hdr, 0, iv);
+            snf_derive_key(s_snf_hdr.uid, s_snf_key);
+            s_snf_plain = 0;
+            if (!snf_flush_header(false)) {
+                s_begin_err = "snfHdr";
+                s_log.open = 0;
+                storage_owner_release(STORAGE_OWNER_LOGGING);
+                return false;
+            }
+        } else if (!snf_load_existing_header()) {
+            /* битый SNF — обнулить и новый заголовок */
+            if (!log_truncate_open()) {
+                s_begin_err = "snfTr";
+                s_log.open = 0;
+                storage_owner_release(STORAGE_OWNER_LOGGING);
+                return false;
+            }
+            {
+                uint8_t iv[SNF_IV_SIZE];
+                snf_fill_iv(iv);
+                snf_header_init(&s_snf_hdr, 0, iv);
+                snf_derive_key(s_snf_hdr.uid, s_snf_key);
+                s_snf_plain = 0;
+                if (!snf_flush_header(false)) {
+                    s_begin_err = "snfHdr";
+                    s_log.open = 0;
+                    storage_owner_release(STORAGE_OWNER_LOGGING);
+                    return false;
+                }
+            }
+        }
+    }
     if (!storage_msc_sync()) {
         s_begin_err = "sync";
         s_log.open = 0;
+        s_snf_active = 0;
         storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
@@ -731,20 +800,77 @@ static bool log_truncate_open(void)
     s_log.committed_size = 0;
     s_log.cur_cl = 0;
     s_log.pos_in_file = 0;
+    s_snf_plain = 0;
     return storage_msc_sync();
 }
 
-bool storage_log_write_direct(const void *data, uint16_t len)
+static void snf_fill_iv(uint8_t iv[SNF_IV_SIZE])
+{
+    uint8_t uid[SNF_UID_SIZE];
+    uint32_t t = HAL_GetTick();
+    snf_read_mcu_uid(uid);
+    memcpy(iv, uid, 12);
+    iv[12] = (uint8_t)t;
+    iv[13] = (uint8_t)(t >> 8);
+    iv[14] = (uint8_t)(t >> 16);
+    iv[15] = (uint8_t)(t >> 24);
+}
+
+static bool snf_flush_header(bool restore_pos)
+{
+    uint8_t packed[SNF_HEADER_SIZE];
+    uint32_t saved_pos = s_log.pos_in_file;
+    uint16_t saved_cl = s_log.cur_cl;
+    uint32_t saved_sz = s_log.file_size;
+
+    s_snf_hdr.plain_len = s_snf_plain;
+    snf_header_pack(&s_snf_hdr, packed);
+    s_log.pos_in_file = 0;
+    s_log.cur_cl = s_log.first_cl;
+    if (!write_raw_direct(packed, (uint16_t)SNF_HEADER_SIZE)) {
+        return false;
+    }
+    if (restore_pos) {
+        s_log.pos_in_file = saved_pos;
+        s_log.cur_cl = saved_cl;
+        if (saved_sz > s_log.file_size) {
+            s_log.file_size = saved_sz;
+        }
+    }
+    return true;
+}
+
+static bool snf_load_existing_header(void)
+{
+    uint8_t packed[SNF_HEADER_SIZE];
+    uint8_t sec[STORAGE_MSC_BLOCK_SIZE];
+    uint32_t lba;
+
+    if (s_log.first_cl < 2u || s_log.file_size < SNF_HEADER_SIZE) {
+        return false;
+    }
+    lba = cluster_lba(s_log.first_cl);
+    if (!storage_msc_read(lba, sec, 1)) {
+        return false;
+    }
+    memcpy(packed, sec, SNF_HEADER_SIZE);
+    if (!snf_header_parse(packed, &s_snf_hdr)) {
+        return false;
+    }
+    snf_derive_key(s_snf_hdr.uid, s_snf_key);
+    s_snf_plain = s_snf_hdr.plain_len;
+    if (s_log.file_size < (SNF_HEADER_SIZE + s_snf_plain)) {
+        s_snf_plain = s_log.file_size - SNF_HEADER_SIZE;
+        s_snf_hdr.plain_len = s_snf_plain;
+    }
+    return true;
+}
+
+static bool write_raw_direct(const void *data, uint16_t len)
 {
     const uint8_t *p = (const uint8_t *)data;
     if (!s_log.open || !storage_owner_allow_log() || !p || len == 0) {
         return false;
-    }
-
-    if (s_log.file_size >= STORAGE_LOG_MAX_BYTES) {
-        if (!log_truncate_open()) {
-            return false;
-        }
     }
 
     while (len > 0) {
@@ -791,6 +917,57 @@ bool storage_log_write_direct(const void *data, uint16_t len)
     return true;
 }
 
+bool storage_log_write_direct(const void *data, uint16_t len)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    if (!s_log.open || !storage_owner_allow_log() || !p || len == 0) {
+        return false;
+    }
+
+    if (s_snf_active) {
+        if (s_snf_plain >= STORAGE_LOG_MAX_BYTES) {
+            if (!log_truncate_open()) {
+                return false;
+            }
+            {
+                uint8_t iv[SNF_IV_SIZE];
+                snf_fill_iv(iv);
+                snf_header_init(&s_snf_hdr, 0, iv);
+                snf_derive_key(s_snf_hdr.uid, s_snf_key);
+                s_snf_plain = 0;
+                if (!snf_flush_header(false)) {
+                    return false;
+                }
+            }
+        }
+        while (len > 0) {
+            uint8_t buf[256];
+            uint16_t n = (len > 256u) ? 256u : len;
+            if ((s_snf_plain + n) > STORAGE_LOG_MAX_BYTES) {
+                n = (uint16_t)(STORAGE_LOG_MAX_BYTES - s_snf_plain);
+                if (n == 0u) {
+                    break;
+                }
+            }
+            snf_aes_ctr_crypt(s_snf_key, s_snf_hdr.iv, s_snf_plain, p, buf, n);
+            if (!write_raw_direct(buf, n)) {
+                return false;
+            }
+            s_snf_plain += n;
+            p += n;
+            len = (uint16_t)(len - n);
+        }
+        return true;
+    }
+
+    if (s_log.file_size >= STORAGE_LOG_MAX_BYTES) {
+        if (!log_truncate_open()) {
+            return false;
+        }
+    }
+    return write_raw_direct(data, len);
+}
+
 bool storage_log_write(const void *data, uint16_t len)
 {
     if (!s_log.open || !storage_owner_allow_log()) {
@@ -805,13 +982,29 @@ bool storage_log_end(void)
         storage_owner_release(STORAGE_OWNER_LOGGING);
         return true;
     }
-    if (!storage_log_q_flush() || !dir_update_size()) {
+    if (!storage_log_q_flush()) {
         s_log.open = 0;
+        s_snf_active = 0;
+        storage_owner_release(STORAGE_OWNER_LOGGING);
+        return false;
+    }
+    if (s_snf_active) {
+        if (!snf_flush_header(true)) {
+            s_log.open = 0;
+            s_snf_active = 0;
+            storage_owner_release(STORAGE_OWNER_LOGGING);
+            return false;
+        }
+    }
+    if (!dir_update_size()) {
+        s_log.open = 0;
+        s_snf_active = 0;
         storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
     bool ok = storage_msc_sync();
     s_log.open = 0;
+    s_snf_active = 0;
     storage_owner_release(STORAGE_OWNER_LOGGING);
     return ok;
 }
@@ -855,6 +1048,18 @@ bool storage_log_stat(const char *name_8_3, uint32_t *size_out)
     }
     if (size_out) {
         *size_out = sz;
+        if (snf_name_is_snf(name_8_3) && first >= 2u && sz >= SNF_HEADER_SIZE) {
+            uint8_t sec[STORAGE_MSC_BLOCK_SIZE];
+            snf_header_t h;
+            if (storage_msc_read(cluster_lba(first), sec, 1) &&
+                snf_header_parse(sec, &h)) {
+                *size_out = h.plain_len;
+            } else if (sz >= SNF_HEADER_SIZE) {
+                *size_out = sz - SNF_HEADER_SIZE;
+            } else {
+                *size_out = 0;
+            }
+        }
     }
     (void)first;
     return true;
@@ -867,6 +1072,12 @@ bool storage_log_read_at(const char *name_8_3, uint32_t offset,
     uint16_t first = 0;
     uint32_t fsize = 0;
     char name11[11];
+    uint8_t snf = 0;
+    uint8_t key[SNF_KEY_SIZE];
+    uint8_t iv[SNF_IV_SIZE];
+    uint32_t plain_off = offset;
+    uint32_t disk_off = offset;
+
     if (got) {
         *got = 0;
     }
@@ -876,15 +1087,46 @@ bool storage_log_read_at(const char *name_8_3, uint32_t offset,
     if (!file_open_ro(name_8_3, &first, &fsize)) {
         return false;
     }
-    if (offset >= fsize || first < 2u) {
+    if (first < 2u) {
         return true; /* EOF */
     }
     if (!parse_name_83(name_8_3, name11)) {
         return false;
     }
-    uint32_t remain_file = fsize - offset;
-    if (len > remain_file) {
-        len = (uint16_t)remain_file;
+
+    if (snf_name_is_snf(name_8_3)) {
+        snf_header_t h;
+        uint8_t sec[STORAGE_MSC_BLOCK_SIZE];
+        if (fsize < SNF_HEADER_SIZE) {
+            return true;
+        }
+        if (!storage_msc_read(cluster_lba(first), sec, 1) ||
+            !snf_header_parse(sec, &h)) {
+            return false;
+        }
+        snf = 1;
+        snf_derive_key(h.uid, key);
+        memcpy(iv, h.iv, SNF_IV_SIZE);
+        if (offset >= h.plain_len) {
+            return true;
+        }
+        if ((uint32_t)len > (h.plain_len - offset)) {
+            len = (uint16_t)(h.plain_len - offset);
+        }
+        disk_off = SNF_HEADER_SIZE + offset;
+        if (disk_off >= fsize) {
+            return true;
+        }
+        if ((uint32_t)len > (fsize - disk_off)) {
+            len = (uint16_t)(fsize - disk_off);
+        }
+    } else {
+        if (offset >= fsize) {
+            return true;
+        }
+        if ((uint32_t)len > (fsize - offset)) {
+            len = (uint16_t)(fsize - offset);
+        }
     }
 
     uint32_t csize = (uint32_t)s_log.spc * 512u;
@@ -893,16 +1135,16 @@ bool storage_log_read_at(const char *name_8_3, uint32_t offset,
     }
 
     uint16_t cl = first;
-    uint32_t skip = offset;
+    uint32_t skip = disk_off;
     uint32_t base_off = 0;
 
     /* Продолжить seek с прошлого курсора (листание лога на LCD) */
     if (s_ro_seek_valid &&
         s_ro_seek_first == first &&
         memcmp(s_ro_seek_name, name11, 11) == 0 &&
-        offset >= s_ro_seek_off) {
+        disk_off >= s_ro_seek_off) {
         cl = s_ro_seek_cl;
-        skip = offset - s_ro_seek_off;
+        skip = disk_off - s_ro_seek_off;
         base_off = s_ro_seek_off;
     }
 
@@ -975,6 +1217,9 @@ bool storage_log_read_at(const char *name_8_3, uint32_t offset,
             s_ro_seek_cl = cl;
             s_ro_seek_off = base_off;
         }
+    }
+    if (snf && done > 0) {
+        snf_aes_ctr_crypt(key, iv, plain_off, out, out, done);
     }
     if (got) {
         *got = done;

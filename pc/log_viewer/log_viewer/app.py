@@ -25,24 +25,34 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
     QStyle,
+    QMenu,
 )
 
 from . import __version__
 from .model import LogTableModel, LogFilterProxy
-from .parsers import load_log_file
+from .parsers import load_log_file, read_text
 from .parsers.base import ParseResult, Protocol
 from .decoders import decode_record
 from .decoders.can_dbc import DbcDatabase, load_dbc
+from .plugins.registry import discover_builtin_plugins, last_discover_errors
 from .widgets.filter_bar import FilterBar
 from .widgets.detail_panel import DetailPanel
+from .widgets.selectable_delegate import SelectableCellDelegate
 
 KNOWN_NAMES = (
+    "CANLOG.SNF",
     "CANLOG.TXT",
+    "MBLOG.SNF",
     "MBLOG.TXT",
+    "UARTLOG.SNF",
     "UARTLOG.TXT",
+    "I2CLOG.SNF",
     "I2CLOG.TXT",
+    "OBDLOG.SNF",
     "OBDLOG.TXT",
+    "MBMAP.SNF",
     "MBMAP.TXT",
+    "I2CMAP.SNF",
     "I2CMAP.TXT",
 )
 
@@ -57,9 +67,11 @@ class MainWindow(QMainWindow):
         self._path: Path | None = None
         self._folder: Path | None = None
         self._result: ParseResult | None = None
+        self._plain_text: str = ""
         self._dbc: DbcDatabase | None = None
         self._settings = QSettings("Sniffer", "LogViewer")
 
+        names = discover_builtin_plugins()
         self._model = LogTableModel(self)
         self._proxy = LogFilterProxy(self)
         self._proxy.setSourceModel(self._model)
@@ -68,7 +80,14 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self._build_toolbar()
         self.setStatusBar(QStatusBar(self))
-        self.statusBar().showMessage("Откройте файл лога или папку тома SNIFFER")
+        if names:
+            self.statusBar().showMessage(f"Плагины: {', '.join(names)}")
+        else:
+            err = last_discover_errors()
+            msg = "Плагины не загружены"
+            if err:
+                msg += f" ({err[0][:80]})"
+            self.statusBar().showMessage(msg)
 
         dbc_path = self._settings.value("dbc_path", "")
         if isinstance(dbc_path, str) and dbc_path and Path(dbc_path).is_file():
@@ -112,8 +131,13 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Vertical)
         self.table = QTableView()
         self.table.setModel(self._proxy)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setItemDelegate(SelectableCellDelegate(self.table))
+        # строки для навигации + ячейки для копирования
+        self.table.setSelectionBehavior(QAbstractItemView.SelectItems)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setEditTriggers(
+            QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
+        )
         self.table.setAlternatingRowColors(True)
         self.table.setSortingEnabled(False)
         self.table.verticalHeader().setVisible(False)
@@ -121,15 +145,23 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.setShowGrid(False)
         self.table.selectionModel().selectionChanged.connect(self._on_selection)
+        self.table.clicked.connect(self._on_table_clicked)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_context_menu)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionsClickable(True)
+        hdr.sectionClicked.connect(self._on_header_clicked)
         splitter.addWidget(self.table)
 
         self.detail = DetailPanel()
+        self.detail.textToSearch.connect(self._paste_to_search)
         splitter.addWidget(self.detail)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
         right.addWidget(splitter, stretch=1)
 
         self.info_label = QLabel("")
+        self.info_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         right.addWidget(self.info_label)
 
     def _build_menu(self) -> None:
@@ -157,6 +189,12 @@ class MainWindow(QMainWindow):
         menu.addAction(act_dbc_clear)
 
         menu.addSeparator()
+        act_export = QAction("Экспорт…", self)
+        act_export.setShortcut(QKeySequence("Ctrl+E"))
+        act_export.triggered.connect(self.export_dialog)
+        menu.addAction(act_export)
+
+        menu.addSeparator()
         act_quit = QAction("Выход", self)
         act_quit.setShortcut(QKeySequence.Quit)
         act_quit.triggered.connect(self.close)
@@ -172,6 +210,9 @@ class MainWindow(QMainWindow):
         act_about = QAction("О программе", self)
         act_about.triggered.connect(self._about)
         help_menu.addAction(act_about)
+        act_plugins = QAction("О плагинах декодеров", self)
+        act_plugins.triggered.connect(self._about_plugins)
+        help_menu.addAction(act_plugins)
 
         # shortcuts for session nav
         act_prev = QAction(self)
@@ -188,6 +229,21 @@ class MainWindow(QMainWindow):
         act_find.setShortcut(QKeySequence.Find)
         act_find.triggered.connect(self.filter_bar.focus_search)
         self.addAction(act_find)
+
+        act_copy = QAction("Копировать", self)
+        act_copy.setShortcut(QKeySequence.Copy)
+        act_copy.triggered.connect(self._copy_selection)
+        self.addAction(act_copy)
+
+        act_to_search = QAction("В поиск", self)
+        act_to_search.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        act_to_search.triggered.connect(self._selection_to_search)
+        self.addAction(act_to_search)
+
+        edit_menu = self.menuBar().addMenu("Правка")
+        edit_menu.addAction(act_copy)
+        edit_menu.addAction(act_to_search)
+        edit_menu.addAction(act_find)
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("Главная")
@@ -229,6 +285,27 @@ class MainWindow(QMainWindow):
             "Просмотр CAN / Modbus / UART / I2C / OBD и карт регистров.<br>"
             "Декодеры: Modbus PDU, OBD PID, CAN DBC.<br>"
             "Связка TX↔RX для Modbus и OBD.",
+        )
+
+    def _about_plugins(self) -> None:
+        QMessageBox.information(
+            self,
+            "Плагины декодеров",
+            "<b>Как устроены плагины</b><br><br>"
+            "Встроенные декодеры (Modbus / OBD / DBC) всегда активны.<br>"
+            "Дополнительно можно добавить свой Python-модуль в папку "
+            "<code>log_viewer/plugins/</code>.<br><br>"
+            "Плагин регистрирует функцию "
+            "<code>decode(protocol, record) → list[str]</code> "
+            "через <code>register(имя, fn)</code>. "
+            "При старте вызывается <code>discover_builtin_plugins()</code> — "
+            "все модули в папке импортируются автоматически.<br><br>"
+            "Строки, которые вернёт плагин, попадают в нижнюю панель "
+            "в блок «Плагины».<br><br>"
+            "Пример: <code>plugins/example_echo.py</code> "
+            "(для CAN ID 0x100).<br><br>"
+            "Плагины удобны для: фирменных CAN-сигналов без DBC, "
+            "своих Modbus map’ов, редких UDS DID, пометки «интересных» кадров.",
         )
 
     def load_dbc_dialog(self) -> None:
@@ -336,7 +413,7 @@ class MainWindow(QMainWindow):
             self,
             "Открыть лог",
             start,
-            "Логи Sniffer (*.TXT *.txt);;Все файлы (*.*)",
+            "Логи Sniffer (*.SNF *.snf *.TXT *.txt);;SNF (*.SNF *.snf);;TXT (*.TXT *.txt);;Все файлы (*.*)",
         )
         if path:
             self.load_path(Path(path))
@@ -359,10 +436,17 @@ class MainWindow(QMainWindow):
             p = folder / name
             if p.is_file():
                 found.append(p)
-        # also any *LOG.TXT / *MAP.TXT
-        for p in sorted(folder.glob("*.TXT")) + sorted(folder.glob("*.txt")):
+        # also any *LOG / *MAP (.TXT / .SNF)
+        globs = []
+        for pat in ("*.TXT", "*.txt", "*.SNF", "*.snf"):
+            globs.extend(sorted(folder.glob(pat)))
+        for p in globs:
+            up = p.name.upper()
             if p not in found and (
-                p.name.upper().endswith("LOG.TXT") or p.name.upper().endswith("MAP.TXT")
+                up.endswith("LOG.TXT")
+                or up.endswith("MAP.TXT")
+                or up.endswith("LOG.SNF")
+                or up.endswith("MAP.SNF")
             ):
                 found.append(p)
         for p in found:
@@ -386,11 +470,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Ошибка", f"Файл не найден:\n{path}")
             return
         try:
+            text = read_text(path)
             result = load_log_file(path)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             QMessageBox.critical(self, "Ошибка чтения", str(e))
             return
         self._path = path
+        self._plain_text = text
         self._result = result
         self._model.set_result(result)
         self.detail.set_context(result.protocol, self._dbc)
@@ -416,6 +502,50 @@ class MainWindow(QMainWindow):
         if self._proxy.rowCount() > 0:
             self.table.selectRow(0)
 
+    def export_dialog(self) -> None:
+        if not self._result or not self._path:
+            QMessageBox.information(self, "Экспорт", "Сначала откройте файл лога.")
+            return
+        start = str(self._path.with_suffix(".txt"))
+        path, selected = QFileDialog.getSaveFileName(
+            self,
+            "Экспорт лога",
+            start,
+            "Текст (*.txt);;CSV (*.csv)",
+        )
+        if not path:
+            return
+        out = Path(path)
+        try:
+            if "CSV" in selected or out.suffix.lower() == ".csv":
+                self._export_csv(out)
+            else:
+                out.write_text(self._plain_text, encoding="utf-8", newline="\n")
+        except OSError as e:
+            QMessageBox.critical(self, "Экспорт", str(e))
+            return
+        self.statusBar().showMessage(f"Экспорт: {out}")
+
+    def _export_csv(self, path: Path) -> None:
+        import csv
+
+        assert self._result is not None
+        ncols = self._model.columnCount()
+        headers = [
+            self._model.headerData(i, Qt.Horizontal, Qt.DisplayRole) or f"c{i}"
+            for i in range(ncols)
+        ]
+        with path.open("w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(headers)
+            for row in range(self._model.rowCount()):
+                w.writerow(
+                    [
+                        self._model.data(self._model.index(row, c), Qt.DisplayRole) or ""
+                        for c in range(ncols)
+                    ]
+                )
+
     def _fill_markers(self, result: ParseResult) -> None:
         self.session_combo.blockSignals(True)
         self.session_combo.clear()
@@ -439,10 +569,13 @@ class MainWindow(QMainWindow):
             self.table.scrollTo(idx, QAbstractItemView.PositionAtCenter)
 
     def _current_source_row(self) -> int:
-        indexes = self.table.selectionModel().selectedRows()
-        if not indexes:
-            return -1
-        return self._proxy.mapToSource(indexes[0]).row()
+        cur = self.table.currentIndex()
+        if not cur.isValid():
+            indexes = self.table.selectionModel().selectedIndexes()
+            if not indexes:
+                return -1
+            cur = indexes[0]
+        return self._proxy.mapToSource(cur).row()
 
     def prev_session(self) -> None:
         if not self._result or not self._result.markers:
@@ -475,12 +608,118 @@ class MainWindow(QMainWindow):
                         break
                 return
 
-    def _on_selection(self, *_args) -> None:
-        indexes = self.table.selectionModel().selectedRows()
-        if not indexes:
-            self.detail.show_record(None)
-            self._model.set_pair_highlight(set())
+    def _paste_to_search(self, text: str) -> None:
+        text = (text or "").strip()
+        if not text:
             return
+        self.filter_bar.set_search_text(text)
+        self.statusBar().showMessage(f"В поиске: {text[:60]}")
+
+    def _current_cell_text(self) -> str:
+        # если открыт редактор ячейки — берём выделение / весь текст
+        ed = self.table.indexWidget(self.table.currentIndex())
+        # indexWidget may be None; editor is via commit
+        focus = QApplication.focusWidget()
+        if isinstance(focus, type(None)):
+            pass
+        else:
+            from PySide6.QtWidgets import QLineEdit
+            if isinstance(focus, QLineEdit) and self.table.isAncestorOf(focus):
+                sel = focus.selectedText()
+                return sel if sel else focus.text()
+
+        indexes = self.table.selectionModel().selectedIndexes()
+        if not indexes:
+            cur = self.table.currentIndex()
+            if cur.isValid():
+                indexes = [cur]
+        if not indexes:
+            # деталь
+            if self.detail.hasFocus():
+                return self.detail.textCursor().selectedText().replace("\u2029", "\n").strip()
+            return ""
+        # уникальные по порядку: строки TSV
+        indexes = sorted(indexes, key=lambda i: (i.row(), i.column()))
+        rows: dict[int, list[str]] = {}
+        for idx in indexes:
+            rows.setdefault(idx.row(), [])
+            val = idx.data(Qt.DisplayRole)
+            rows[idx.row()].append("" if val is None else str(val))
+        return "\n".join("\t".join(cols) for cols in rows.values())
+
+    def _copy_selection(self) -> None:
+        # приоритет: выделение в детали, затем таблица
+        if self.detail.hasFocus() or (
+            self.detail.textCursor().hasSelection()
+            and not self.table.hasFocus()
+        ):
+            text = self.detail.textCursor().selectedText().replace("\u2029", "\n")
+            if not text.strip():
+                text = self.detail.toPlainText()
+        else:
+            text = self._current_cell_text()
+        if text:
+            QApplication.clipboard().setText(text)
+            self.statusBar().showMessage(f"Скопировано ({len(text)} симв.)")
+
+    def _selection_to_search(self) -> None:
+        if self.detail.hasFocus() and self.detail.textCursor().hasSelection():
+            text = self.detail.textCursor().selectedText().replace("\u2029", "\n").strip()
+        else:
+            text = self._current_cell_text().strip()
+            # если несколько ячеек — первая
+            if "\t" in text or "\n" in text:
+                text = text.split("\n")[0].split("\t")[0].strip()
+        self._paste_to_search(text)
+
+    def _table_context_menu(self, pos) -> None:
+        menu = QMenu(self)
+        menu.addAction("Копировать", self._copy_selection)
+        menu.addAction("В поиск", self._selection_to_search)
+        menu.addSeparator()
+        idx = self.table.indexAt(pos)
+        if idx.isValid():
+            cols = getattr(self._model, "_cols", [])
+            src = self._proxy.mapToSource(idx)
+            if src.column() < len(cols) and cols[src.column()][0] == "ascii":
+                menu.addAction("ASCII ↔ RTU", self._toggle_ascii_rtu)
+            menu.addAction("Выделить текст ячейки", lambda: self.table.edit(idx))
+        menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _on_header_clicked(self, section: int) -> None:
+        if section == self._model.ascii_column():
+            self._toggle_ascii_rtu()
+
+    def _on_table_clicked(self, index) -> None:
+        if not index.isValid():
+            return
+        src = self._proxy.mapToSource(index)
+        cols = getattr(self._model, "_cols", [])
+        if src.column() < len(cols) and cols[src.column()][0] == "ascii":
+            self._toggle_ascii_rtu()
+
+    def _toggle_ascii_rtu(self) -> None:
+        as_rtu = self._model.toggle_ascii_rtu()
+        self.detail.set_ascii_rtu_mode(as_rtu)
+        mode = "RTU" if as_rtu else "ASCII"
+        self.statusBar().showMessage(f"Поле данных: {mode} (клик по ASCII/RTU — переключить)")
+
+    def sync_ascii_rtu_from_detail(self, as_rtu: bool) -> None:
+        if self._model.ascii_as_rtu != as_rtu:
+            self._model.toggle_ascii_rtu()
+        mode = "RTU" if as_rtu else "ASCII"
+        self.statusBar().showMessage(f"Поле данных: {mode} (клик по ASCII/RTU — переключить)")
+
+    def _on_selection(self, *_args) -> None:
+        indexes = self.table.selectionModel().selectedIndexes()
+        if not indexes:
+            cur = self.table.currentIndex()
+            if not cur.isValid():
+                self.detail.show_record(None)
+                self._model.set_pair_highlight(set())
+                return
+            indexes = [cur]
+        # деталь по строке текущей/первой выделенной ячейки
         src = self._proxy.mapToSource(indexes[0])
         row = src.row()
         rec = self._model.record_at(row)
