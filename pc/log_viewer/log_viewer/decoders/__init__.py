@@ -1,11 +1,10 @@
-"""Фасад декодеров + хуки плагинов."""
+"""Фасад встроенных декодеров."""
 from __future__ import annotations
 
 from ..parsers.base import LogRecord, Protocol
 from .can_dbc import DbcDatabase, decode_can_frame
 from .modbus_pdu import decode_modbus_pdu
 from .obd_pids import decode_obd_frame
-from ..plugins.registry import run_plugins
 
 
 def decode_record(
@@ -41,11 +40,4 @@ def decode_record(
             fid = 0
         lines.extend(decode_can_frame(dbc, fid, rec.payload_hex))
 
-    # пользовательские плагины
-    extra = run_plugins(protocol, rec)
-    if extra:
-        if lines:
-            lines.append("")
-        lines.append("— Плагины —")
-        lines.extend(extra)
     return lines

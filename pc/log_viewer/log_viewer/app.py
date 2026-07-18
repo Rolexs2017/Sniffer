@@ -33,7 +33,6 @@ from .parsers import load_log_file
 from .parsers.base import ParseResult, Protocol
 from .decoders import decode_record
 from .decoders.can_dbc import DbcDatabase, load_dbc
-from .plugins.registry import discover_builtin_plugins
 from .widgets.filter_bar import FilterBar
 from .widgets.detail_panel import DetailPanel
 
@@ -60,8 +59,6 @@ class MainWindow(QMainWindow):
         self._result: ParseResult | None = None
         self._dbc: DbcDatabase | None = None
         self._settings = QSettings("Sniffer", "LogViewer")
-
-        discover_builtin_plugins()
 
         self._model = LogTableModel(self)
         self._proxy = LogFilterProxy(self)
@@ -175,9 +172,6 @@ class MainWindow(QMainWindow):
         act_about = QAction("О программе", self)
         act_about.triggered.connect(self._about)
         help_menu.addAction(act_about)
-        act_plugins = QAction("О плагинах декодеров", self)
-        act_plugins.triggered.connect(self._about_plugins)
-        help_menu.addAction(act_plugins)
 
         # shortcuts for session nav
         act_prev = QAction(self)
@@ -235,27 +229,6 @@ class MainWindow(QMainWindow):
             "Просмотр CAN / Modbus / UART / I2C / OBD и карт регистров.<br>"
             "Декодеры: Modbus PDU, OBD PID, CAN DBC.<br>"
             "Связка TX↔RX для Modbus и OBD.",
-        )
-
-    def _about_plugins(self) -> None:
-        QMessageBox.information(
-            self,
-            "Плагины декодеров",
-            "<b>Как устроены плагины</b><br><br>"
-            "Встроенные декодеры (Modbus / OBD / DBC) всегда активны.<br>"
-            "Дополнительно можно добавить свой Python-модуль в папку "
-            "<code>log_viewer/plugins/</code>.<br><br>"
-            "Плагин регистрирует функцию "
-            "<code>decode(protocol, record) → list[str]</code> "
-            "через <code>register(имя, fn)</code>. "
-            "При старте вызывается <code>discover_builtin_plugins()</code> — "
-            "все модули в папке импортируются автоматически.<br><br>"
-            "Строки, которые вернёт плагин, попадают в нижнюю панель "
-            "в блок «Плагины».<br><br>"
-            "Пример: <code>plugins/example_echo.py</code> "
-            "(для CAN ID 0x100).<br><br>"
-            "Плагины удобны для: фирменных CAN-сигналов без DBC, "
-            "своих Modbus map’ов, редких UDS DID, пометки «интересных» кадров.",
         )
 
     def load_dbc_dialog(self) -> None:

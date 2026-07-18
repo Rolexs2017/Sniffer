@@ -14,7 +14,8 @@
   - OBD — база стандартных Mode 01 PID + формулы
   - CAN — загрузка DBC (`Файл → Загрузить DBC…`), пример `examples/demo.dbc`
 - Открытие папки тома `SNIFFER`, drag-and-drop файла
-- Плагины декодеров (см. ниже)
+
+> Плагины пользовательских декодеров — в ветке `feature/decoder-plugins`.
 
 ## Установка
 
@@ -49,38 +50,3 @@ python main.py ..\..\samples\usb_logs
 | Ctrl+F | Фокус на поиск |
 | Ctrl+P | К парному кадру TX↔RX |
 | F3 / Shift+F3 | Следующая / предыдущая сессия |
-
-## Плагины декодеров
-
-Встроенные декодеры всегда работают. Плагины — способ добавить **свою** логику без правки ядра.
-
-### Зачем
-
-- Фирменные CAN-кадры, которых нет в DBC
-- Свой словарь Modbus-регистров (имена тегов)
-- Редкие UDS DID / сервисные ответы
-- Пометки «подозрительных» кадров в нижней панели
-
-### Как сделать
-
-1. Создайте файл в `log_viewer/plugins/`, например `my_can.py`.
-2. Зарегистрируйте функцию:
-
-```python
-from log_viewer.parsers.base import LogRecord, Protocol
-from log_viewer.plugins.registry import register
-
-def decode(protocol: Protocol, record: LogRecord) -> list[str]:
-    if protocol != Protocol.CAN or record.kind != "frame":
-        return []
-    # верните строки для блока «Плагины» в детали кадра
-    return ["мой сигнал = …"]
-
-register("my_can", decode)
-```
-
-3. Перезапустите приложение — `discover_builtin_plugins()` импортирует все модули папки.
-
-Готовый демо-плагин: `log_viewer/plugins/example_echo.py` (срабатывает на CAN ID `0x100`).
-
-Справка в UI: **Справка → О плагинах декодеров**.
