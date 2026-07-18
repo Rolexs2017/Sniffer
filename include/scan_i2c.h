@@ -1,6 +1,6 @@
 /**
  * @file scan_i2c.h
- * @brief Активный сканер адресов I2C (master, PB6/PB7).
+ * @brief Активный сканер адресов I2C + чтение карты регистров (master, PB6/PB7).
  */
 #ifndef SCAN_I2C_H
 #define SCAN_I2C_H
@@ -19,12 +19,24 @@ extern "C" {
 #define SCAN_I2C_ADDR_MAX  0x77u
 #endif
 
+/** Ширина адреса регистра: 8 или 16 бит. */
+#define SCAN_I2C_REG_WIDTH_8   8u
+#define SCAN_I2C_REG_WIDTH_16  16u
+
 /**
  * Сканирует 7-bit адреса [start..end].
  * found[] — найденные адреса, *count — число (до max_found).
  * На время скана EXTI-сниффер I2C отключается и восстанавливается.
  */
 bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, uint8_t max_found);
+
+/**
+ * Прочитать len байт с устройства addr7, начиная с reg_start.
+ * width — SCAN_I2C_REG_WIDTH_8 или _16.
+ * true только при полном успехе.
+ */
+bool scan_i2c_read_regs(uint8_t addr7, uint8_t width, uint16_t reg_start,
+                        uint8_t *buf, uint16_t len);
 
 #ifdef __cplusplus
 }

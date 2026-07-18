@@ -37,13 +37,15 @@ typedef struct {
 
 static fat_log_t s_log;
 
-/* Лог-файлы протоколов (по одному). */
+/* Лог-файлы протоколов (по одному) + дампы карт. */
 static const char *const s_log_bases[] = {
     "MBLOG.TXT",
     "UARTLOG.TXT",
     "I2CLOG.TXT",
     "CANLOG.TXT",
     "OBDLOG.TXT",
+    "I2CMAP.TXT",
+    "MBMAP.TXT",
 };
 
 static void put_u16(uint8_t *p, uint16_t v)

@@ -4,6 +4,7 @@
 #include "scan_i2c.h"
 #include "sniff_i2c.h"
 #include "sniffer_config.h"
+#include "watchdog.h"
 
 static I2C_HandleTypeDef hi2c_scan;
 
@@ -27,22 +28,8 @@ static void i2c_hw_deinit(void)
     __HAL_RCC_I2C1_CLK_DISABLE();
 }
 
-bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, uint8_t max_found)
+static bool i2c_hw_init(void)
 {
-    if (!found || !count || max_found == 0) {
-        return false;
-    }
-    *count = 0;
-    if (start < SCAN_I2C_ADDR_MIN) {
-        start = SCAN_I2C_ADDR_MIN;
-    }
-    if (end > SCAN_I2C_ADDR_MAX) {
-        end = SCAN_I2C_ADDR_MAX;
-    }
-    if (start > end) {
-        return false;
-    }
-
     sniff_i2c_enable(false);
     sniff_i2c_pins_to_idle();
 
@@ -61,6 +48,35 @@ bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, ui
         sniff_i2c_enable(true);
         return false;
     }
+    return true;
+}
+
+static void i2c_hw_restore(void)
+{
+    i2c_hw_deinit();
+    sniff_i2c_pins_to_exti();
+    sniff_i2c_enable(true);
+}
+
+bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, uint8_t max_found)
+{
+    if (!found || !count || max_found == 0) {
+        return false;
+    }
+    *count = 0;
+    if (start < SCAN_I2C_ADDR_MIN) {
+        start = SCAN_I2C_ADDR_MIN;
+    }
+    if (end > SCAN_I2C_ADDR_MAX) {
+        end = SCAN_I2C_ADDR_MAX;
+    }
+    if (start > end) {
+        return false;
+    }
+
+    if (!i2c_hw_init()) {
+        return false;
+    }
 
     for (uint8_t addr = start; addr <= end; addr++) {
         if (HAL_I2C_IsDeviceReady(&hi2c_scan, (uint16_t)(addr << 1), 2, 5) == HAL_OK) {
@@ -68,14 +84,54 @@ bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, ui
                 found[(*count)++] = addr;
             }
         }
-        /* yield a little for host UART */
         if ((addr & 0x0Fu) == 0) {
             HAL_Delay(1);
+            watchdog_kick();
         }
     }
 
-    i2c_hw_deinit();
-    sniff_i2c_pins_to_exti();
-    sniff_i2c_enable(true);
+    i2c_hw_restore();
     return true;
+}
+
+bool scan_i2c_read_regs(uint8_t addr7, uint8_t width, uint16_t reg_start,
+                        uint8_t *buf, uint16_t len)
+{
+    if (!buf || len == 0 || addr7 < SCAN_I2C_ADDR_MIN || addr7 > SCAN_I2C_ADDR_MAX) {
+        return false;
+    }
+    if (width != SCAN_I2C_REG_WIDTH_8 && width != SCAN_I2C_REG_WIDTH_16) {
+        return false;
+    }
+    if (width == SCAN_I2C_REG_WIDTH_8 && reg_start > 0xFFu) {
+        return false;
+    }
+
+    if (!i2c_hw_init()) {
+        return false;
+    }
+
+    uint16_t mem_add_size = (width == SCAN_I2C_REG_WIDTH_16)
+                                ? I2C_MEMADD_SIZE_16BIT
+                                : I2C_MEMADD_SIZE_8BIT;
+    /* Читаем кусками до 64 байт — меньше риск таймаута на длинных EEPROM */
+    uint16_t off = 0;
+    bool ok = true;
+    while (off < len) {
+        uint16_t chunk = (uint16_t)(len - off);
+        if (chunk > 64u) {
+            chunk = 64u;
+        }
+        uint16_t reg = (uint16_t)(reg_start + off);
+        if (HAL_I2C_Mem_Read(&hi2c_scan, (uint16_t)(addr7 << 1), reg, mem_add_size,
+                             buf + off, chunk, 200) != HAL_OK) {
+            ok = false;
+            break;
+        }
+        off = (uint16_t)(off + chunk);
+        watchdog_kick();
+    }
+
+    i2c_hw_restore();
+    return ok;
 }

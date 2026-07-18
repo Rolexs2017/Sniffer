@@ -6,14 +6,16 @@ Copy INTO the ROOT of USB volume "SNIFFER" (not a subfolder):
   I2CLOG.TXT
   CANLOG.TXT
   OBDLOG.TXT
+  I2CMAP.TXT
+  MBMAP.TXT
 
-One file per protocol, up to 1 MB each (no rotation archives).
+One sniff log per protocol (up to 1 MB). Map dumps append after register scans.
 
 Steps:
 1. Stop sniffer on device -> USB mass storage.
 2. Connect USB, open SNIFFER drive.
 3. Copy files from this folder to drive root.
 4. Eject safely -> Back on device.
-5. Menu -> Logs -> open file; ^/v scroll, Ses = prev # SESSION.
+5. Menu -> Logs -> open file; ^/v scroll, Ses = prev # SESSION / # MAP.
 
 If disk unformatted: use Format on USB screen first.

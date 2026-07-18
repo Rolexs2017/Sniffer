@@ -43,7 +43,11 @@ typedef enum {
     UI_SNIFF_OBD,
     UI_SCAN_MENU,
     UI_SCAN_I2C,
+    UI_SCAN_I2C_LIST,
+    UI_SCAN_I2C_MAP,
     UI_SCAN_MB,
+    UI_SCAN_MB_LIST,
+    UI_SCAN_MB_MAP,
     UI_USB,
     UI_SETTINGS,
     UI_CAL,
@@ -124,6 +128,28 @@ static const btn_t s_mb_fmt  = { 10,  88, 300, 36, NULL };
 static const btn_t s_mb_scan = { 10, 132, 145, 36, "Скан" };
 static const btn_t s_mb_back = { 165, 132, 145, 36, "Назад" };
 
+/* Список устройств после скана */
+static const btn_t s_dev_rows[5] = {
+    { 10,  40, 300, 28, NULL },
+    { 10,  72, 300, 28, NULL },
+    { 10, 104, 300, 28, NULL },
+    { 10, 136, 300, 28, NULL },
+    { 10, 168, 300, 28, NULL },
+};
+static const btn_t s_dev_up   = { 10,  200, 70, 32, "▲" };
+static const btn_t s_dev_dn   = { 86,  200, 70, 32, "▼" };
+static const btn_t s_dev_back = { 162, 200, 148, 32, "Назад" };
+
+/* Экран карты регистров */
+static const btn_t s_map_p0   = { 10,  40, 95, 28, NULL }; /* width/type */
+static const btn_t s_map_p1   = { 112, 40, 95, 28, NULL }; /* start */
+static const btn_t s_map_p2   = { 214, 40, 96, 28, NULL }; /* len/qty */
+static const btn_t s_map_read = { 10,  72, 145, 28, "Читать" };
+static const btn_t s_map_back = { 165, 72, 145, 28, "Назад" };
+static const btn_t s_map_up   = { 10,  200, 70, 32, "▲" };
+static const btn_t s_map_dn   = { 86,  200, 70, 32, "▼" };
+static const btn_t s_map_home = { 162, 200, 148, 32, "Список" };
+
 static const btn_t s_btn_usb_clr  = { 10,  138, 300, 32, "Очистить логи" };
 static const btn_t s_btn_usb_ro   = { 10,  174, 95, 32, NULL };
 static const btn_t s_btn_usb_fmt  = { 110, 174, 95, 32, "Формат" };
@@ -150,7 +176,9 @@ static const char *const s_log_names[] = {
     "UARTLOG.TXT",
     "I2CLOG.TXT",
     "CANLOG.TXT",
-    "OBDLOG.TXT"
+    "OBDLOG.TXT",
+    "I2CMAP.TXT",
+    "MBMAP.TXT"
 };
 #define LOG_FILE_COUNT  (sizeof(s_log_names) / sizeof(s_log_names[0]))
 
@@ -189,6 +217,29 @@ static char s_log_item_lbl[5][28];
 static uint32_t s_log_size_cache[LOG_FILE_COUNT];
 static uint8_t  s_log_exist_cache[LOG_FILE_COUNT];
 static uint8_t  s_log_cache_ready;
+
+#define SCAN_DEV_MAX  16u
+static uint8_t s_scan_found[SCAN_DEV_MAX];
+static uint8_t s_scan_found_n;
+static uint8_t s_scan_list_page;
+static uint8_t s_scan_dev_sel;
+static char    s_dev_lbl[5][20];
+
+static uint8_t  s_map_i2c_width8;   /* 1=8bit 0=16bit */
+static uint8_t  s_map_i2c_start_i;  /* index into starts */
+static uint8_t  s_map_i2c_len_i;    /* 0=16 1=64 2=256 */
+static uint8_t  s_map_mb_type;      /* scan_mb_map_type_t */
+static uint8_t  s_map_mb_start_i;   /* 0/100/1000 */
+static uint8_t  s_map_mb_qty_i;     /* 8/16/32/64 */
+static uint8_t  s_map_buf[256];
+static uint16_t s_map_regs[64];
+static uint16_t s_map_len;          /* bytes or regs/coils count */
+static uint8_t  s_map_have;
+static uint8_t  s_map_scroll;
+static char     s_map_lbl0[16];
+static char     s_map_lbl1[16];
+static char     s_map_lbl2[16];
+
 static uint8_t s_bl_idx; /* 0..4 → 20/40/60/80/100 */
 static uint8_t s_cal_step; /* 0=TL 1=BR */
 static uint16_t s_cal_rx0, s_cal_ry0;
@@ -359,23 +410,6 @@ static void draw_result_area(uint16_t y)
     ili9341_draw_str(10, (uint16_t)(y + 14), s_result, COLOR_YELLOW, COLOR_BLACK, 2);
 }
 
-static void format_addrs(char *dst, size_t dst_sz, const uint8_t *a, uint8_t n, bool hex)
-{
-    size_t pos = 0;
-    if (n == 0) {
-        snprintf(dst, dst_sz, "(нет)");
-        return;
-    }
-    for (uint8_t i = 0; i < n && pos + 8 < dst_sz; i++) {
-        int w = hex ? snprintf(dst + pos, dst_sz - pos, "%s0x%02X", i ? " " : "", a[i])
-                    : snprintf(dst + pos, dst_sz - pos, "%s%u", i ? " " : "", (unsigned)a[i]);
-        if (w < 0) {
-            break;
-        }
-        pos += (size_t)w;
-    }
-}
-
 static void redraw_home(void);
 static void redraw_sniff_menu(void);
 static void redraw_sniff_mb(void);
@@ -386,6 +420,8 @@ static void redraw_sniff_obd(void);
 static void redraw_scan_menu(void);
 static void redraw_scan_i2c(void);
 static void redraw_scan_mb(void);
+static void redraw_scan_dev_list(bool i2c);
+static void redraw_scan_map(bool i2c);
 static void redraw_usb(void);
 static void redraw_usb_confirm(void);
 static void do_usb_format(void);
@@ -1784,6 +1820,50 @@ static void go_scan_mb(void)
     redraw_scan_mb();
 }
 
+static void go_scan_i2c_list(void)
+{
+    s_screen = UI_SCAN_I2C_LIST;
+    s_scan_list_page = 0;
+    redraw_scan_dev_list(true);
+}
+
+static void go_scan_mb_list(void)
+{
+    s_screen = UI_SCAN_MB_LIST;
+    s_scan_list_page = 0;
+    redraw_scan_dev_list(false);
+}
+
+static void go_scan_i2c_map(uint8_t idx)
+{
+    if (idx >= s_scan_found_n) {
+        return;
+    }
+    s_scan_dev_sel = idx;
+    s_map_i2c_width8 = 1;
+    s_map_i2c_start_i = 0;
+    s_map_i2c_len_i = 1; /* 64 */
+    s_map_have = 0;
+    s_map_scroll = 0;
+    s_screen = UI_SCAN_I2C_MAP;
+    redraw_scan_map(true);
+}
+
+static void go_scan_mb_map(uint8_t idx)
+{
+    if (idx >= s_scan_found_n) {
+        return;
+    }
+    s_scan_dev_sel = idx;
+    s_map_mb_type = (uint8_t)SCAN_MB_MAP_HOLDING;
+    s_map_mb_start_i = 0;
+    s_map_mb_qty_i = 1; /* 16 */
+    s_map_have = 0;
+    s_map_scroll = 0;
+    s_screen = UI_SCAN_MB_MAP;
+    redraw_scan_map(false);
+}
+
 static void go_usb(void)
 {
     s_screen = UI_USB;
@@ -2619,6 +2699,422 @@ static void redraw_scan_mb(void)
     set_status("тап: скорость / формат / скан");
 }
 
+static void redraw_scan_dev_list(bool i2c)
+{
+    ili9341_fill(COLOR_BLACK);
+    draw_header(i2c ? "I2C устройства" : "MB устройства");
+    if (s_scan_found_n == 0) {
+        ili9341_draw_str(16, 80, "(нет устройств)", COLOR_GRAY, COLOR_BLACK, 1);
+    } else {
+        for (uint8_t i = 0; i < 5u; i++) {
+            uint8_t idx = (uint8_t)(s_scan_list_page * 5u + i);
+            if (idx >= s_scan_found_n) {
+                ili9341_fill_rect(s_dev_rows[i].x, s_dev_rows[i].y,
+                                  s_dev_rows[i].w, s_dev_rows[i].h, COLOR_BLACK);
+                continue;
+            }
+            if (i2c) {
+                snprintf(s_dev_lbl[i], sizeof(s_dev_lbl[i]),
+                         "0x%02X", s_scan_found[idx]);
+            } else {
+                snprintf(s_dev_lbl[i], sizeof(s_dev_lbl[i]),
+                         "Slave %u", (unsigned)s_scan_found[idx]);
+            }
+            draw_mb_setting_btn(&s_dev_rows[i], s_dev_lbl[i], COLOR_BLUE);
+        }
+    }
+    draw_button(&s_dev_up, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_dev_dn, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_dev_back, COLOR_DKGRAY, COLOR_WHITE);
+    set_status("тап: карта регистров");
+}
+
+static uint16_t map_i2c_start(void)
+{
+    static const uint16_t s8[] = { 0u, 0x40u, 0x80u, 0xC0u };
+    static const uint16_t s16[] = { 0u, 0x100u, 0x200u, 0x1000u };
+    uint8_t i = s_map_i2c_start_i & 3u;
+    return s_map_i2c_width8 ? s8[i] : s16[i];
+}
+
+static uint16_t map_i2c_len(void)
+{
+    static const uint16_t L[] = { 16u, 64u, 256u };
+    return L[s_map_i2c_len_i % 3u];
+}
+
+static uint16_t map_mb_start(void)
+{
+    static const uint16_t S[] = { 0u, 100u, 1000u };
+    return S[s_map_mb_start_i % 3u];
+}
+
+static uint16_t map_mb_qty(void)
+{
+    static const uint16_t Q[] = { 8u, 16u, 32u, 64u };
+    return Q[s_map_mb_qty_i % 4u];
+}
+
+static void map_update_labels(bool i2c)
+{
+    if (i2c) {
+        snprintf(s_map_lbl0, sizeof(s_map_lbl0), "%s",
+                 s_map_i2c_width8 ? "8-bit" : "16-bit");
+        if (s_map_i2c_width8) {
+            snprintf(s_map_lbl1, sizeof(s_map_lbl1), "@%02X", (unsigned)map_i2c_start());
+        } else {
+            snprintf(s_map_lbl1, sizeof(s_map_lbl1), "@%04X", (unsigned)map_i2c_start());
+        }
+        snprintf(s_map_lbl2, sizeof(s_map_lbl2), "n=%u", (unsigned)map_i2c_len());
+    } else {
+        const char *t = "H";
+        if (s_map_mb_type == (uint8_t)SCAN_MB_MAP_INPUT) {
+            t = "I";
+        } else if (s_map_mb_type == (uint8_t)SCAN_MB_MAP_COILS) {
+            t = "C";
+        }
+        snprintf(s_map_lbl0, sizeof(s_map_lbl0), "type=%s", t);
+        snprintf(s_map_lbl1, sizeof(s_map_lbl1), "st=%u", (unsigned)map_mb_start());
+        snprintf(s_map_lbl2, sizeof(s_map_lbl2), "q=%u", (unsigned)map_mb_qty());
+    }
+}
+
+static char map_ascii_ch(uint8_t b)
+{
+    return (b >= 32u && b < 127u) ? (char)b : '.';
+}
+
+static void map_draw_dump(bool i2c)
+{
+    const uint16_t y0 = 108;
+    const uint8_t lines = 5;
+    ili9341_fill_rect(8, y0, 304, (uint16_t)(lines * 16u), COLOR_BLACK);
+    if (!s_map_have) {
+        ili9341_draw_str(10, y0, "нет данных — Читать", COLOR_GRAY, COLOR_BLACK, 1);
+        return;
+    }
+    char line[48];
+    if (i2c) {
+        /* 8 байт/строка + ASCII, чтобы влезло на LCD */
+        uint16_t start = map_i2c_start();
+        uint16_t max_row = (uint16_t)((s_map_len + 7u) / 8u);
+        for (uint8_t r = 0; r < lines; r++) {
+            uint16_t row = (uint16_t)(s_map_scroll + r);
+            if (row >= max_row) {
+                break;
+            }
+            uint16_t off = (uint16_t)(row * 8u);
+            uint16_t n = (uint16_t)(s_map_len - off);
+            if (n > 8u) {
+                n = 8u;
+            }
+            int pos;
+            if (s_map_i2c_width8) {
+                pos = snprintf(line, sizeof(line), "%02X:", (unsigned)((start + off) & 0xFFu));
+            } else {
+                pos = snprintf(line, sizeof(line), "%04X:", (unsigned)(start + off));
+            }
+            for (uint16_t i = 0; i < n && pos > 0 && (size_t)pos + 3 < sizeof(line); i++) {
+                int w = snprintf(line + pos, sizeof(line) - (size_t)pos, "%02X", s_map_buf[off + i]);
+                if (w < 0) {
+                    break;
+                }
+                pos += w;
+            }
+            if (pos > 0 && (size_t)pos + n + 3u < sizeof(line)) {
+                line[pos++] = ' ';
+                line[pos++] = '|';
+                for (uint16_t i = 0; i < n; i++) {
+                    line[pos++] = map_ascii_ch(s_map_buf[off + i]);
+                }
+                line[pos++] = '|';
+                line[pos] = '\0';
+            }
+            ili9341_draw_str(8, (uint16_t)(y0 + r * 16u), line, COLOR_YELLOW, COLOR_BLACK, 1);
+        }
+    } else if (s_map_mb_type == (uint8_t)SCAN_MB_MAP_COILS) {
+        uint16_t start = map_mb_start();
+        for (uint8_t r = 0; r < lines; r++) {
+            uint16_t i = (uint16_t)(s_map_scroll + r);
+            if (i >= s_map_len) {
+                break;
+            }
+            uint8_t bit = (s_map_buf[i / 8u] >> (i % 8u)) & 1u;
+            snprintf(line, sizeof(line), "C%04u: %u %s",
+                     (unsigned)(start + i), (unsigned)bit, bit ? "ON" : "OFF");
+            ili9341_draw_str(8, (uint16_t)(y0 + r * 16u), line, COLOR_YELLOW, COLOR_BLACK, 1);
+        }
+    } else {
+        uint16_t start = map_mb_start();
+        for (uint8_t r = 0; r < lines; r++) {
+            uint16_t i = (uint16_t)(s_map_scroll + r);
+            if (i >= s_map_len) {
+                break;
+            }
+            uint16_t v = s_map_regs[i];
+            snprintf(line, sizeof(line), "R%04u:%04X=%u(%d)",
+                     (unsigned)(start + i), (unsigned)v, (unsigned)v, (int)(int16_t)v);
+            ili9341_draw_str(8, (uint16_t)(y0 + r * 16u), line, COLOR_YELLOW, COLOR_BLACK, 1);
+        }
+    }
+}
+
+static void redraw_scan_map(bool i2c)
+{
+    char title[28];
+    map_update_labels(i2c);
+    ili9341_fill(COLOR_BLACK);
+    if (i2c) {
+        snprintf(title, sizeof(title), "I2C 0x%02X", s_scan_found[s_scan_dev_sel]);
+    } else {
+        snprintf(title, sizeof(title), "MB #%u", (unsigned)s_scan_found[s_scan_dev_sel]);
+    }
+    draw_header(title);
+    draw_mb_setting_btn(&s_map_p0, s_map_lbl0, COLOR_BLUE);
+    draw_mb_setting_btn(&s_map_p1, s_map_lbl1, COLOR_BLUE);
+    draw_mb_setting_btn(&s_map_p2, s_map_lbl2, COLOR_BLUE);
+    draw_button(&s_map_read, COLOR_ORANGE, COLOR_BLACK);
+    draw_button(&s_map_back, COLOR_DKGRAY, COLOR_WHITE);
+    map_draw_dump(i2c);
+    draw_button(&s_map_up, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_map_dn, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_map_home, COLOR_DKGRAY, COLOR_WHITE);
+    set_status(s_map_have ? "дамп готов" : "параметры / Читать");
+}
+
+static bool map_save_i2c(void)
+{
+    char line[128];
+    uint16_t start = map_i2c_start();
+    if (!storage_log_begin("I2CMAP.TXT")) {
+        return false;
+    }
+    snprintf(line, sizeof(line),
+             "# MAP I2C adr=0x%02X width=%u start=0x%X len=%u\r\n",
+             s_scan_found[s_scan_dev_sel],
+             s_map_i2c_width8 ? 8u : 16u,
+             (unsigned)start,
+             (unsigned)s_map_len);
+    (void)storage_log_write(line, (uint16_t)strlen(line));
+    for (uint16_t off = 0; off < s_map_len; off = (uint16_t)(off + 16u)) {
+        uint16_t n = (uint16_t)(s_map_len - off);
+        if (n > 16u) {
+            n = 16u;
+        }
+        int pos;
+        if (s_map_i2c_width8) {
+            pos = snprintf(line, sizeof(line), "%02X:", (unsigned)((start + off) & 0xFFu));
+        } else {
+            pos = snprintf(line, sizeof(line), "%04X:", (unsigned)(start + off));
+        }
+        for (uint16_t i = 0; i < n && pos > 0 && (size_t)pos + 3 < sizeof(line); i++) {
+            int w = snprintf(line + pos, sizeof(line) - (size_t)pos, " %02X", s_map_buf[off + i]);
+            if (w < 0) {
+                break;
+            }
+            pos += w;
+        }
+        /* pad missing bytes so ASCII column aligns */
+        for (uint16_t i = n; i < 16u && pos > 0 && (size_t)pos + 3 < sizeof(line); i++) {
+            int w = snprintf(line + pos, sizeof(line) - (size_t)pos, "   ");
+            if (w < 0) {
+                break;
+            }
+            pos += w;
+        }
+        if (pos > 0 && (size_t)pos + 19u < sizeof(line)) {
+            line[pos++] = ' ';
+            line[pos++] = '|';
+            for (uint16_t i = 0; i < n; i++) {
+                line[pos++] = map_ascii_ch(s_map_buf[off + i]);
+            }
+            line[pos++] = '|';
+            line[pos++] = '\r';
+            line[pos++] = '\n';
+            line[pos] = '\0';
+        }
+        (void)storage_log_write(line, (uint16_t)strlen(line));
+    }
+    return storage_log_end();
+}
+
+static bool map_save_mb(void)
+{
+    char line[96];
+    const char *t = "H";
+    if (s_map_mb_type == (uint8_t)SCAN_MB_MAP_INPUT) {
+        t = "I";
+    } else if (s_map_mb_type == (uint8_t)SCAN_MB_MAP_COILS) {
+        t = "C";
+    }
+    uint16_t start = map_mb_start();
+    if (!storage_log_begin("MBMAP.TXT")) {
+        return false;
+    }
+    snprintf(line, sizeof(line),
+             "# MAP MB slave=%u type=%s start=%u qty=%u\r\n",
+             (unsigned)s_scan_found[s_scan_dev_sel], t,
+             (unsigned)start, (unsigned)s_map_len);
+    (void)storage_log_write(line, (uint16_t)strlen(line));
+
+    if (s_map_mb_type == (uint8_t)SCAN_MB_MAP_COILS) {
+        for (uint16_t i = 0; i < s_map_len; i++) {
+            uint8_t bit = (s_map_buf[i / 8u] >> (i % 8u)) & 1u;
+            snprintf(line, sizeof(line),
+                     "C%04u: %u %s\r\n",
+                     (unsigned)(start + i),
+                     (unsigned)bit,
+                     bit ? "ON" : "OFF");
+            (void)storage_log_write(line, (uint16_t)strlen(line));
+        }
+    } else {
+        for (uint16_t i = 0; i < s_map_len; i++) {
+            uint16_t v = s_map_regs[i];
+            char a0 = map_ascii_ch((uint8_t)(v >> 8));
+            char a1 = map_ascii_ch((uint8_t)(v & 0xFFu));
+            snprintf(line, sizeof(line),
+                     "R%04u: 0x%04X = %u (%d) \"%c%c\"\r\n",
+                     (unsigned)(start + i),
+                     (unsigned)v,
+                     (unsigned)v,
+                     (int)(int16_t)v,
+                     a0, a1);
+            (void)storage_log_write(line, (uint16_t)strlen(line));
+        }
+    }
+    return storage_log_end();
+}
+
+static void do_map_read_i2c(void)
+{
+    uint16_t len = map_i2c_len();
+    uint16_t start = map_i2c_start();
+    uint8_t width = s_map_i2c_width8 ? SCAN_I2C_REG_WIDTH_8 : SCAN_I2C_REG_WIDTH_16;
+    if (s_map_i2c_width8 && (uint32_t)start + len > 256u) {
+        len = (uint16_t)(256u - start);
+    }
+    set_status("чтение I2C...");
+    s_map_have = 0;
+    s_map_scroll = 0;
+    if (scan_i2c_read_regs(s_scan_found[s_scan_dev_sel], width, start, s_map_buf, len)) {
+        s_map_len = len;
+        s_map_have = 1;
+        if (map_save_i2c()) {
+            set_status("сохранено I2CMAP.TXT");
+        } else {
+            set_status("дамп OK, файл FAIL");
+        }
+    } else {
+        set_status("ошибка чтения");
+    }
+    map_draw_dump(true);
+}
+
+static void do_map_read_mb(void)
+{
+    uint16_t qty = map_mb_qty();
+    uint16_t start = map_mb_start();
+    scan_mb_map_type_t type = (scan_mb_map_type_t)s_map_mb_type;
+    set_status("чтение Modbus...");
+    s_map_have = 0;
+    s_map_scroll = 0;
+    apply_mb_settings();
+    bool ok;
+    if (type == SCAN_MB_MAP_COILS) {
+        ok = scan_mb_read_map(s_scan_found[s_scan_dev_sel], type, start, qty,
+                              s_map_buf, (uint16_t)sizeof(s_map_buf), 80);
+    } else {
+        ok = scan_mb_read_map(s_scan_found[s_scan_dev_sel], type, start, qty,
+                              s_map_regs, (uint16_t)sizeof(s_map_regs), 80);
+    }
+    sniff_app_uart_restart();
+    if (ok) {
+        s_map_len = qty;
+        s_map_have = 1;
+        if (map_save_mb()) {
+            set_status("сохранено MBMAP.TXT");
+        } else {
+            set_status("дамп OK, файл FAIL");
+        }
+    } else {
+        set_status("ошибка чтения");
+    }
+    map_draw_dump(false);
+}
+
+static uint8_t map_max_scroll(bool i2c)
+{
+    uint16_t rows;
+    if (!s_map_have) {
+        return 0;
+    }
+    if (i2c) {
+        rows = (uint16_t)((s_map_len + 7u) / 8u);
+    } else {
+        rows = s_map_len; /* 1 регистр/coil на строку */
+    }
+    if (rows <= 5u) {
+        return 0;
+    }
+    return (uint8_t)(rows - 5u);
+}
+
+static void do_scan_i2c(void)
+{
+    led_blink(1);
+    draw_button(&s_i2c_scan, COLOR_ORANGE, COLOR_BLACK);
+    set_status("Скан I2C...");
+
+    s_scan_found_n = 0;
+    if (scan_i2c_run(0x08, 0x77, s_scan_found, &s_scan_found_n, (uint8_t)SCAN_DEV_MAX)) {
+        snprintf(s_result, sizeof(s_result), "n=%u", (unsigned)s_scan_found_n);
+        draw_button(&s_i2c_scan, COLOR_BLUE, COLOR_WHITE);
+        draw_result_area(148);
+        if (s_scan_found_n > 0) {
+            go_scan_i2c_list();
+            set_status("выберите устройство");
+        } else {
+            set_status("ничего не найдено");
+        }
+    } else {
+        snprintf(s_result, sizeof(s_result), "ошибка");
+        draw_button(&s_i2c_scan, COLOR_BLUE, COLOR_WHITE);
+        draw_result_area(148);
+        set_status("ошибка");
+    }
+    led_blink(2);
+}
+
+static void do_scan_modbus(void)
+{
+    led_blink(1);
+    apply_mb_settings();
+    draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
+    set_status("Скан Modbus...");
+
+    s_scan_found_n = 0;
+    if (scan_modbus_run(s_settings.mb_scan_from, s_settings.mb_scan_to, 50,
+                        s_scan_found, &s_scan_found_n, (uint8_t)SCAN_DEV_MAX)) {
+        snprintf(s_result, sizeof(s_result), "n=%u", (unsigned)s_scan_found_n);
+        sniff_app_uart_restart();
+        draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
+        draw_result_area(176);
+        if (s_scan_found_n > 0) {
+            go_scan_mb_list();
+            set_status("выберите устройство");
+        } else {
+            set_status("ничего не найдено");
+        }
+    } else {
+        snprintf(s_result, sizeof(s_result), "ошибка");
+        sniff_app_uart_restart();
+        draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
+        draw_result_area(176);
+        set_status("ошибка");
+    }
+    led_blink(2);
+}
+
 static void draw_usb_space_lines(const storage_msc_space_t *sp)
 {
     char line[48];
@@ -2722,51 +3218,6 @@ static void redraw_usb(void)
     draw_mb_setting_btn(&s_btn_usb_ro, usb_msc_is_readonly() ? "RO" : "RW", COLOR_BLUE);
     draw_button(&s_btn_usb_fmt, COLOR_ORANGE, COLOR_BLACK);
     draw_button(&s_btn_usb_back, COLOR_DKGRAY, COLOR_WHITE);
-}
-
-static void do_scan_i2c(void)
-{
-    led_blink(1);
-    draw_button(&s_i2c_scan, COLOR_ORANGE, COLOR_BLACK);
-    set_status("Скан I2C...");
-
-    uint8_t found[32];
-    uint8_t n = 0;
-    if (scan_i2c_run(0x08, 0x77, found, &n, (uint8_t)sizeof(found))) {
-        char list[96];
-        format_addrs(list, sizeof(list), found, n, true);
-        snprintf(s_result, sizeof(s_result), "n=%u: %s", (unsigned)n, list);
-    } else {
-        snprintf(s_result, sizeof(s_result), "ошибка");
-    }
-    draw_button(&s_i2c_scan, COLOR_BLUE, COLOR_WHITE);
-    draw_result_area(148);
-    set_status("готово");
-    led_blink(2);
-}
-
-static void do_scan_modbus(void)
-{
-    led_blink(1);
-    apply_mb_settings();
-    draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
-    set_status("Скан Modbus...");
-
-    uint8_t found[32];
-    uint8_t n = 0;
-    if (scan_modbus_run(s_settings.mb_scan_from, s_settings.mb_scan_to, 50,
-                        found, &n, (uint8_t)sizeof(found))) {
-        char list[96];
-        format_addrs(list, sizeof(list), found, n, false);
-        snprintf(s_result, sizeof(s_result), "n=%u: %s", (unsigned)n, list);
-    } else {
-        snprintf(s_result, sizeof(s_result), "ошибка");
-    }
-    sniff_app_uart_restart();
-    draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
-    draw_result_area(176);
-    set_status("готово");
-    led_blink(2);
 }
 
 static void cycle_mb_baud(void)
@@ -2918,6 +3369,19 @@ static void handle_key(void)
                 do_scan_i2c();
             } else if (s_screen == UI_SCAN_MB) {
                 do_scan_modbus();
+            } else if (s_screen == UI_SCAN_I2C_LIST || s_screen == UI_SCAN_MB_LIST) {
+                uint8_t idx = (uint8_t)(s_scan_list_page * 5u);
+                if (idx < s_scan_found_n) {
+                    if (s_screen == UI_SCAN_I2C_LIST) {
+                        go_scan_i2c_map(idx);
+                    } else {
+                        go_scan_mb_map(idx);
+                    }
+                }
+            } else if (s_screen == UI_SCAN_I2C_MAP) {
+                do_map_read_i2c();
+            } else if (s_screen == UI_SCAN_MB_MAP) {
+                do_map_read_mb();
             }
         } else if (held >= 800) {
             if (s_screen == UI_HOME) {
@@ -2949,6 +3413,12 @@ static void handle_key(void)
                 led_blink(3);
             } else if (s_screen == UI_SCAN_I2C || s_screen == UI_SCAN_MB) {
                 go_scan_menu();
+                led_blink(2);
+            } else if (s_screen == UI_SCAN_I2C_LIST || s_screen == UI_SCAN_I2C_MAP) {
+                go_scan_i2c();
+                led_blink(2);
+            } else if (s_screen == UI_SCAN_MB_LIST || s_screen == UI_SCAN_MB_MAP) {
+                go_scan_mb();
                 led_blink(2);
             } else {
                 go_home();
@@ -3270,6 +3740,100 @@ static void handle_touch(uint16_t x, uint16_t y)
         } else if (hit(&s_mb_back, x, y)) {
             go_scan_menu();
         }
+        return;
+    }
+
+    if (s_screen == UI_SCAN_I2C_LIST || s_screen == UI_SCAN_MB_LIST) {
+        bool i2c = (s_screen == UI_SCAN_I2C_LIST);
+        for (uint8_t i = 0; i < 5u; i++) {
+            if (hit(&s_dev_rows[i], x, y)) {
+                uint8_t idx = (uint8_t)(s_scan_list_page * 5u + i);
+                if (idx >= s_scan_found_n) {
+                    return;
+                }
+                if (i2c) {
+                    go_scan_i2c_map(idx);
+                } else {
+                    go_scan_mb_map(idx);
+                }
+                return;
+            }
+        }
+        if (hit(&s_dev_up, x, y)) {
+            if (s_scan_list_page > 0) {
+                s_scan_list_page--;
+                redraw_scan_dev_list(i2c);
+            }
+        } else if (hit(&s_dev_dn, x, y)) {
+            uint8_t max_page = (uint8_t)((s_scan_found_n + 4u) / 5u);
+            if (max_page > 0) {
+                max_page--;
+            }
+            if (s_scan_list_page < max_page) {
+                s_scan_list_page++;
+                redraw_scan_dev_list(i2c);
+            }
+        } else if (hit(&s_dev_back, x, y)) {
+            if (i2c) {
+                go_scan_i2c();
+            } else {
+                go_scan_mb();
+            }
+        }
+        return;
+    }
+
+    if (s_screen == UI_SCAN_I2C_MAP || s_screen == UI_SCAN_MB_MAP) {
+        bool i2c = (s_screen == UI_SCAN_I2C_MAP);
+        if (hit(&s_map_p0, x, y)) {
+            if (i2c) {
+                s_map_i2c_width8 ^= 1u;
+            } else {
+                s_map_mb_type = (uint8_t)((s_map_mb_type + 1u) % 3u);
+            }
+            s_map_have = 0;
+            redraw_scan_map(i2c);
+        } else if (hit(&s_map_p1, x, y)) {
+            if (i2c) {
+                s_map_i2c_start_i = (uint8_t)((s_map_i2c_start_i + 1u) % 4u);
+            } else {
+                s_map_mb_start_i = (uint8_t)((s_map_mb_start_i + 1u) % 3u);
+            }
+            s_map_have = 0;
+            redraw_scan_map(i2c);
+        } else if (hit(&s_map_p2, x, y)) {
+            if (i2c) {
+                s_map_i2c_len_i = (uint8_t)((s_map_i2c_len_i + 1u) % 3u);
+            } else {
+                s_map_mb_qty_i = (uint8_t)((s_map_mb_qty_i + 1u) % 4u);
+            }
+            s_map_have = 0;
+            redraw_scan_map(i2c);
+        } else if (hit(&s_map_read, x, y)) {
+            if (i2c) {
+                do_map_read_i2c();
+            } else {
+                do_map_read_mb();
+            }
+        } else if (hit(&s_map_back, x, y) || hit(&s_map_home, x, y)) {
+            if (i2c) {
+                go_scan_i2c_list();
+            } else {
+                go_scan_mb_list();
+            }
+        } else if (hit(&s_map_up, x, y)) {
+            if (s_map_scroll > 0) {
+                s_map_scroll--;
+                map_draw_dump(i2c);
+            }
+        } else if (hit(&s_map_dn, x, y)) {
+            uint8_t mx = map_max_scroll(i2c);
+            if (s_map_scroll < mx) {
+                s_map_scroll++;
+                map_draw_dump(i2c);
+            }
+        }
+        return;
     }
 }
 
