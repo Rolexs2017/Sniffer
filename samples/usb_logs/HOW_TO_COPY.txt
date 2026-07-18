@@ -1,0 +1,19 @@
+Sample logs for LCD viewer (8.3 names as in firmware).
+
+Copy INTO the ROOT of USB volume "SNIFFER" (not a subfolder):
+  MBLOG.TXT
+  UARTLOG.TXT
+  I2CLOG.TXT
+  CANLOG.TXT
+  OBDLOG.TXT
+
+One file per protocol, up to 1 MB each (no rotation archives).
+
+Steps:
+1. Stop sniffer on device -> USB mass storage.
+2. Connect USB, open SNIFFER drive.
+3. Copy files from this folder to drive root.
+4. Eject safely -> Back on device.
+5. Menu -> Logs -> open file; ^/v scroll, Ses = prev # SESSION.
+
+If disk unformatted: use Format on USB screen first.

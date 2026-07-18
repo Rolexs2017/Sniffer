@@ -215,8 +215,18 @@ static int utf8_decode(const char **ps, uint32_t *cp)
 
 static const uint8_t *glyph_for(uint32_t cp)
 {
+    /* ▲ U+25B2 / ▼ U+25BC — стрелки для кнопок UI */
+    static const uint8_t arrow_up[5]   = {0x04, 0x06, 0x1F, 0x06, 0x04};
+    static const uint8_t arrow_down[5] = {0x08, 0x18, 0x3E, 0x18, 0x08};
+
     if (cp >= 32u && cp <= 126u) {
         return font5x7[cp - 32u];
+    }
+    if (cp == 0x25B2u) {
+        return arrow_up;
+    }
+    if (cp == 0x25BCu) {
+        return arrow_down;
     }
     if (cp == 0x0401u) { /* Ё */
         return font_cyr5x7[64];

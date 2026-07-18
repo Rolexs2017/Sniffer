@@ -1,0 +1,33 @@
+# Host unit tests (no MCU). On Windows use Git Bash or WSL, or:
+#   gcc -std=c11 -Wall -Wextra -O2 -Iinclude -o .pio/host_tests/test_host test/host/test_host.c
+#   .pio/host_tests/test_host
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run host tests
+        run: bash scripts/run_host_tests.sh
+
+  firmware:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [blackpill_f411cc, blackpill_f411cc_xtal8]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install PlatformIO
+        run: pip install -U platformio
+      - name: Build ${{ matrix.env }}
+        run: pio run -e ${{ matrix.env }}

@@ -9,6 +9,7 @@
 #include "ui.h"
 #include "usb_msc.h"
 #include "watchdog.h"
+#include "sys_status.h"
 
 SPI_HandleTypeDef  hspi1;
 SPI_HandleTypeDef  hspi3;
@@ -26,15 +27,22 @@ int main(void)
 {
     HAL_Init();
     SystemClock_Config();
+    sys_status_init();
     MX_GPIO_Init();
     MX_SPI1_Init();
     MX_SPI3_Init();
     MX_USART2_Init();
     MX_USART6_Init();
 
-    (void)w25q_init();
+    if (!w25q_init()) {
+        HAL_Delay(20);
+        (void)w25q_init();
+    }
     /* Отложить опрос тача, пока UI полностью отрисован */
-    (void)ui_init();
+    if (!ui_init()) {
+        HAL_Delay(50);
+        (void)ui_init();
+    }
     HAL_Delay(100);
 
     sniff_app_init();
@@ -218,6 +226,7 @@ static void MX_SPI1_Init(void)
     hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
     hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
     hspi1.Init.NSS = SPI_NSS_SOFT;
+    /* Старт на скорости MCP2515; W25Q поднимает через spi1_claim_w25q() */
     hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_8; /* ~10.5 MHz @ 84 MHz APB2 */
     hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
     hspi1.Init.TIMode = SPI_TIMODE_DISABLE;

@@ -22,6 +22,10 @@ void sniff_can_on_int(void); /* MCP2515 INT pin — только HW, без UI-h
 typedef void (*sniff_can_frame_fn)(uint32_t id, bool ext, bool rtr,
                                    uint8_t dlc, const uint8_t *data);
 void sniff_can_set_frame_hook(sniff_can_frame_fn fn);
+uint32_t sniff_can_ring_dropped(void);
+uint32_t sniff_can_hw_overflow(void);
+/** Оценка bus load 0…100 за последнее окно (~1 с). */
+uint8_t sniff_can_bus_load_pct(void);
 
 #ifdef __cplusplus
 }

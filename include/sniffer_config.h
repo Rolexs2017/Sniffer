@@ -52,6 +52,12 @@ extern "C" {
 #define SNIFF_FRAME_QUEUE       32u
 #endif
 
+#define SNIFF_I2C_BUSY_TIMEOUT_MS       100u
+#define SNIFF_CAN_RECOVER_INITIAL_MS    250u
+#define SNIFF_CAN_RECOVER_MAX_MS        5000u
+#define SNIFF_CAN_MODE_RETRY_MS         500u
+#define SNIFF_UART_RECOVER_DELAY_MS     200u
+
 /* LED PC13 — active LOW на BlackPill */
 #define SNIFF_LED_PORT          GPIOC
 #define SNIFF_LED_PIN           GPIO_PIN_13

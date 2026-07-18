@@ -6,6 +6,8 @@
  */
 #include "usb_msc.h"
 #include "storage_msc.h"
+#include "storage_log_queue.h"
+#include "storage_owner.h"
 #include "w25q128.h"
 #include "sniff_app.h"
 #include "sniffer_config.h"
@@ -18,6 +20,7 @@ extern UART_HandleTypeDef huart6;
 
 static uint8_t s_active;
 static uint8_t s_mounted;
+static uint8_t s_readonly;
 static char s_diag[48];
 
 const char *usb_msc_diag(void)
@@ -96,6 +99,12 @@ bool usb_msc_start(void)
     SystemCoreClockUpdate();
     snprintf(s_diag, sizeof(s_diag), "CLK=%lu", (unsigned long)SystemCoreClock);
 
+    if (!storage_log_q_flush() || !storage_log_end() ||
+        !storage_owner_acquire(STORAGE_OWNER_USB)) {
+        snprintf(s_diag, sizeof(s_diag), "Storage busy");
+        return false;
+    }
+
     sniff_app_pause_rs485();
     HAL_UART_DeInit(&huart6);
 
@@ -108,11 +117,13 @@ bool usb_msc_start(void)
         snprintf(s_diag, sizeof(s_diag), "NoW25Q %06lX",
                  (unsigned long)(w25q_jedec_id() & 0xFFFFFFu));
         restore_usart6();
+        storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
     if (!storage_msc_ensure_fat16()) {
         snprintf(s_diag, sizeof(s_diag), "FAT fail");
         restore_usart6();
+        storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
 
@@ -126,6 +137,7 @@ bool usb_msc_start(void)
         snprintf(s_diag, sizeof(s_diag), "NOCLK id=0");
         usb_gpio_deinit();
         restore_usart6();
+        storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
 
@@ -134,6 +146,7 @@ bool usb_msc_start(void)
         snprintf(s_diag, sizeof(s_diag), "tud_init fail");
         usb_gpio_deinit();
         restore_usart6();
+        storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
 
@@ -168,6 +181,8 @@ void usb_msc_stop(void)
 
     s_active = 0;
     s_mounted = 0;
+    (void)storage_msc_sync();
+    storage_owner_release(STORAGE_OWNER_USB);
     SNIFF_LED_OFF();
 }
 
@@ -193,12 +208,27 @@ bool usb_msc_format_disk(void)
     if (!w25q_is_present()) {
         return false;
     }
-    if (s_active) {
+    bool was_active = s_active != 0;
+    if (was_active) {
         tud_disconnect();
         HAL_Delay(80);
+        (void)storage_msc_sync();
+        storage_owner_release(STORAGE_OWNER_USB);
+    }
+    if (!storage_owner_acquire(STORAGE_OWNER_FORMAT)) {
+        if (was_active) {
+            (void)storage_owner_acquire(STORAGE_OWNER_USB);
+            blackpill_vbus_sense_off();
+            tud_connect();
+        }
+        return false;
     }
     bool ok = storage_msc_format();
-    if (s_active) {
+    storage_owner_release(STORAGE_OWNER_FORMAT);
+    if (was_active) {
+        if (!storage_owner_acquire(STORAGE_OWNER_USB)) {
+            return false;
+        }
         blackpill_vbus_sense_off();
         HAL_Delay(20);
         tud_connect();
@@ -211,12 +241,27 @@ bool usb_msc_clear_logs(void)
     if (!w25q_is_present()) {
         return false;
     }
-    if (s_active) {
+    bool was_active = s_active != 0;
+    if (was_active) {
         tud_disconnect();
         HAL_Delay(80);
+        (void)storage_msc_sync();
+        storage_owner_release(STORAGE_OWNER_USB);
+    }
+    if (!storage_owner_acquire(STORAGE_OWNER_FORMAT)) {
+        if (was_active) {
+            (void)storage_owner_acquire(STORAGE_OWNER_USB);
+            blackpill_vbus_sense_off();
+            tud_connect();
+        }
+        return false;
     }
     bool ok = storage_log_clear_all();
-    if (s_active) {
+    storage_owner_release(STORAGE_OWNER_FORMAT);
+    if (was_active) {
+        if (!storage_owner_acquire(STORAGE_OWNER_USB)) {
+            return false;
+        }
         blackpill_vbus_sense_off();
         HAL_Delay(20);
         tud_connect();
@@ -256,7 +301,7 @@ void tud_msc_inquiry_cb(uint8_t lun, uint8_t vendor_id[8], uint8_t product_id[16
 bool tud_msc_test_unit_ready_cb(uint8_t lun)
 {
     (void)lun;
-    return w25q_is_present();
+    return storage_owner_allow_usb() && w25q_is_present();
 }
 
 void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count, uint16_t *block_size)
@@ -269,9 +314,8 @@ void tud_msc_capacity_cb(uint8_t lun, uint32_t *block_count, uint16_t *block_siz
 int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buffer, uint32_t bufsize)
 {
     (void)lun;
-    (void)offset;
-    uint32_t blocks = bufsize / STORAGE_MSC_BLOCK_SIZE;
-    if (blocks == 0 || !storage_msc_read(lba, (uint8_t *)buffer, blocks)) {
+    if (!storage_owner_allow_usb() || !buffer || bufsize == 0 ||
+        !storage_msc_read_bytes(lba, offset, (uint8_t *)buffer, bufsize)) {
         return -1;
     }
     return (int32_t)bufsize;
@@ -280,9 +324,8 @@ int32_t tud_msc_read10_cb(uint8_t lun, uint32_t lba, uint32_t offset, void *buff
 int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *buffer, uint32_t bufsize)
 {
     (void)lun;
-    (void)offset;
-    uint32_t blocks = bufsize / STORAGE_MSC_BLOCK_SIZE;
-    if (blocks == 0 || !storage_msc_write(lba, buffer, blocks)) {
+    if (!storage_owner_allow_usb() || !buffer || bufsize == 0 ||
+        !storage_msc_write_bytes(lba, offset, buffer, bufsize)) {
         return -1;
     }
     return (int32_t)bufsize;
@@ -291,7 +334,17 @@ int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset, uint8_t *
 bool tud_msc_is_writable_cb(uint8_t lun)
 {
     (void)lun;
-    return true;
+    return storage_owner_allow_usb() && !s_readonly;
+}
+
+void usb_msc_set_readonly(bool ro)
+{
+    s_readonly = ro ? 1u : 0u;
+}
+
+bool usb_msc_is_readonly(void)
+{
+    return s_readonly != 0;
 }
 
 int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void *buffer, uint16_t bufsize)

@@ -21,6 +21,8 @@ void sniff_usart_on_byte(uint8_t b);
 
 typedef void (*sniff_usart_frame_fn)(const uint8_t *data, uint16_t len);
 void sniff_usart_set_frame_hook(sniff_usart_frame_fn fn);
+/** Принудительный idle gap (мс); 0 = авто от baud. */
+void sniff_usart_set_idle_ms(uint16_t ms);
 
 #ifdef __cplusplus
 }

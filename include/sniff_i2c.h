@@ -36,6 +36,10 @@ typedef void (*sniff_i2c_frame_fn)(uint8_t addr, bool is_read,
                                    const uint8_t *data, uint16_t len, uint8_t flags,
                                    uint16_t scl_khz);
 void sniff_i2c_set_frame_hook(sniff_i2c_frame_fn fn);
+uint32_t sniff_i2c_ring_dropped(void);
+uint32_t sniff_i2c_overload_count(void);
+/** 0 = неизвестно; иначе оценка kHz последней транзакции. */
+uint16_t sniff_i2c_last_scl_khz(void);
 
 #ifdef __cplusplus
 }

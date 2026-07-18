@@ -14,10 +14,8 @@ extern "C" {
 
 #define STORAGE_MSC_BLOCK_SIZE  512u
 
-/** Макс. размер одного активного лог-файла до ротации. */
-#define STORAGE_LOG_MAX_BYTES   (512u * 1024u)
-/** Число архивных копий (NAME1…NAME3) помимо активного *.TXT. */
-#define STORAGE_LOG_ROTATIONS   3u
+/** Макс. размер одного лог-файла (1 файл на протокол); при достижении — обнуление. */
+#define STORAGE_LOG_MAX_BYTES   (1024u * 1024u)
 
 typedef struct {
     uint32_t total_bytes;
@@ -29,6 +27,8 @@ uint32_t storage_msc_block_count(void);
 bool     storage_msc_read(uint32_t lba, uint8_t *buf, uint32_t count);
 bool     storage_msc_write(uint32_t lba, const uint8_t *buf, uint32_t count);
 bool     storage_msc_write_cached(uint32_t lba, const uint8_t *buf, uint32_t count); /* без erase flush */
+bool     storage_msc_read_bytes(uint32_t lba, uint32_t offset, uint8_t *buf, uint32_t len);
+bool     storage_msc_write_bytes(uint32_t lba, uint32_t offset, const uint8_t *buf, uint32_t len);
 bool     storage_msc_sync(void);
 bool     storage_msc_ensure_fat16(void); /* разметка, если нет FAT */
 bool     storage_msc_format(void);       /* принудительная переразметка */
@@ -43,7 +43,7 @@ uint32_t storage_log_size(void); /* размер открытого файла, 
 
 /** Удалить один файл 8.3 из корня (закрывает лог, если это он). */
 bool     storage_log_delete(const char *name_8_3);
-/** Удалить все известные лог-файлы и их ротации. */
+/** Удалить все лог-файлы протоколов (и старые архивы ротации, если есть). */
 bool     storage_log_clear_all(void);
 /** Размер файла 8.3 (0 и false — нет файла). */
 bool     storage_log_stat(const char *name_8_3, uint32_t *size_out);

@@ -1,0 +1,34 @@
+# SESSION I2C filt=all adr=HEX
+
+S TX P (adr-0x50, ACK, 0000)
+
+S RX P (adr-0x50, ACK, A1B2C3D4)
+
+S TX P (adr-0x3C, ACK, 00AE)
+
+S TX P (adr-0x3C, ACK, 40)
+
+S TX P (adr-0x68, ACK, 6B00)
+
+S RX P (adr-0x68, ACK, 00)
+
+S TX P (adr-0x27, NACK, )
+
+S TX P (adr-0x48, ACK, 01)
+
+S RX P (adr-0x48, ACK, 0ABC)
+
+# MARK EEPROM dump
+
+S TX P (adr-0x50, ACK, 0010)
+
+S RX P (adr-0x50, ACK, 00112233445566778899AABBCCDDEEFF)
+
+S TX P (adr-0x76, ACK, F4)
+
+S RX P (adr-0x76, ACK, 80)
+
+S TX P (adr-0x50, ACK, 00FF)
+
+S RX P (adr-0x50, ACK, DEADBEEF)
+

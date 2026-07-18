@@ -3,8 +3,13 @@
  * @brief Modbus-RTU: CRC и эвристика направления кадра.
  */
 #include "mb_rtu.h"
+#ifdef HOST_TEST
+#include <stdio.h>
+uint32_t HAL_GetTick(void);
+#else
 #include "stm32f4xx_hal.h"
 #include <stdio.h>
+#endif
 
 static uint8_t  s_have_req;
 static uint8_t  s_req_addr;

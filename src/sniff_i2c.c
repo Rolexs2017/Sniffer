@@ -49,7 +49,9 @@ typedef struct {
 static i2c_ring_t s_ring[I2C_RING_N];
 static volatile uint8_t s_ring_w;
 static volatile uint8_t s_ring_r;
-static volatile uint8_t s_ring_n;
+static volatile uint32_t s_ring_dropped;
+static volatile uint32_t s_overload;
+static uint16_t s_last_scl_khz;
 
 static void dwt_init_once(void)
 {
@@ -88,7 +90,10 @@ static uint16_t calc_scl_khz(void)
 static void ring_push(uint8_t addr, uint8_t flags, const uint8_t *data, uint8_t len,
                       uint16_t scl_khz)
 {
-    if (s_ring_n >= I2C_RING_N) {
+    uint8_t next = (uint8_t)((s_ring_w + 1u) % I2C_RING_N);
+    if (next == s_ring_r) {
+        s_ring_dropped++;
+        s_overload++;
         return; /* drop */
     }
     i2c_ring_t *f = &s_ring[s_ring_w];
@@ -99,8 +104,7 @@ static void ring_push(uint8_t addr, uint8_t flags, const uint8_t *data, uint8_t 
     if (len) {
         memcpy(f->data, data, len);
     }
-    s_ring_w = (uint8_t)((s_ring_w + 1u) % I2C_RING_N);
-    s_ring_n++;
+    s_ring_w = next; /* publish after payload copy */
 }
 
 static void emit_frame(void)
@@ -115,6 +119,10 @@ static void emit_frame(void)
     }
 
     uint16_t khz = calc_scl_khz();
+    s_last_scl_khz = khz;
+    if (khz > 150u) {
+        s_overload++; /* выше софт-декода ~100–150 kHz */
+    }
 
     if (s_len > 0 || (flags & FP_I2C_FLAG_NACK)) {
         uint8_t out[1 + SNIFF_I2C_MAX_BYTES];
@@ -141,7 +149,10 @@ bool sniff_i2c_init(void)
     s_busy = false;
     s_enabled = true;
     s_scl_edges = 0;
-    s_ring_w = s_ring_r = s_ring_n = 0;
+    s_ring_w = s_ring_r = 0;
+    s_ring_dropped = 0;
+    s_overload = 0;
+    s_last_scl_khz = 0;
     return true;
 }
 
@@ -240,7 +251,7 @@ void sniff_i2c_poll(void)
     /* Обрыв транзакции без STOP — сброс парсера */
     if (s_busy) {
         uint32_t now = HAL_GetTick();
-        if ((now - s_last_edge_ms) > 100u) {
+        if ((now - s_last_edge_ms) > SNIFF_I2C_BUSY_TIMEOUT_MS) {
             s_st = I2C_IDLE;
             s_busy = false;
             s_len = 0;
@@ -248,10 +259,17 @@ void sniff_i2c_poll(void)
         }
     }
 
-    while (s_ring_n > 0) {
-        i2c_ring_t f = s_ring[s_ring_r];
+    for (;;) {
+        i2c_ring_t f;
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        if (s_ring_r == s_ring_w) {
+            __set_PRIMASK(primask);
+            break;
+        }
+        f = s_ring[s_ring_r];
         s_ring_r = (uint8_t)((s_ring_r + 1u) % I2C_RING_N);
-        s_ring_n--;
+        __set_PRIMASK(primask);
         if (s_frame_hook) {
             bool is_read = (f.flags & FP_I2C_FLAG_READ) != 0;
             s_frame_hook(f.addr, is_read, f.data, f.len, f.flags, f.scl_khz);
@@ -287,4 +305,19 @@ void sniff_i2c_pins_to_exti(void)
     HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
     s_st = I2C_IDLE;
     s_busy = false;
+}
+
+uint32_t sniff_i2c_ring_dropped(void)
+{
+    return s_ring_dropped;
+}
+
+uint32_t sniff_i2c_overload_count(void)
+{
+    return s_overload;
+}
+
+uint16_t sniff_i2c_last_scl_khz(void)
+{
+    return s_last_scl_khz;
 }

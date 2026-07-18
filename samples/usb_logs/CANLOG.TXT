@@ -1,0 +1,36 @@
+# SESSION CAN 500k filt=all
+
+RX (id-0x100, ext-0, rtr-0, datd-0102030405060708)
+
+RX (id-0x101, ext-0, rtr-0, datd-AA55)
+
+RX (id-0x18FF50E5, ext-1, rtr-0, datd-1122334455667788)
+
+RX (id-0x200, ext-0, rtr-1, datd-)
+
+RX (id-0x7DF, ext-0, rtr-0, datd-02010C)
+
+RX (id-0x7E8, ext-0, rtr-0, datd-04410C0BB8)
+
+# MARK engine RPM burst
+
+RX (id-0x0C1, ext-0, rtr-0, datd-00FF)
+
+RX (id-0x0C1, ext-0, rtr-0, datd-01FE)
+
+RX (id-0x0C1, ext-0, rtr-0, datd-02FD)
+
+RX (id-0x0C1, ext-0, rtr-0, datd-03FC)
+
+RX (id-0x580, ext-0, rtr-0, datd-DEADBEEF)
+
+RX (id-0x12345678, ext-1, rtr-0, datd-00)
+
+RX (id-0x7E0, ext-0, rtr-0, datd-0322F190)
+
+RX (id-0x7E8, ext-0, rtr-0, datd-0562F190AABB)
+
+RX (id-0x100, ext-0, rtr-0, datd-0000000000000000)
+
+# MARK idle bus
+

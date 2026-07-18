@@ -6,6 +6,7 @@
 #include "sniff_queue.h"
 #include "frame_proto.h"
 #include "sniffer_config.h"
+#include "spi1_bus.h"
 #include "main.h"
 #include <string.h>
 
@@ -58,10 +59,16 @@ typedef struct {
 static can_ring_t s_ring[CAN_RING_N];
 static volatile uint8_t s_ring_w;
 static volatile uint8_t s_ring_r;
-static volatile uint8_t s_ring_n;
+static volatile uint32_t s_ring_dropped;
+static volatile uint32_t s_hw_overflow;
+static uint32_t s_bits_acc;
+static uint32_t s_load_t0;
+static uint8_t  s_bus_load_pct;
 
 static void cs_low(void)
 {
+    HAL_GPIO_WritePin(W25Q_CS_PORT, W25Q_CS_PIN, GPIO_PIN_SET);
+    spi1_claim_mcp();
     HAL_GPIO_WritePin(MCP2515_CS_PORT, MCP2515_CS_PIN, GPIO_PIN_RESET);
 }
 
@@ -75,6 +82,16 @@ static uint8_t spi_txrx(uint8_t v)
     uint8_t r = 0;
     (void)HAL_SPI_TransmitReceive(&hspi1, &v, &r, 1, 50);
     return r;
+}
+
+static bool spi_tx(const uint8_t *p, uint16_t n)
+{
+    return HAL_SPI_Transmit(&hspi1, (uint8_t *)p, n, 50) == HAL_OK;
+}
+
+static bool spi_rx(uint8_t *p, uint16_t n)
+{
+    return HAL_SPI_Receive(&hspi1, p, n, 50) == HAL_OK;
 }
 
 static void mcp_write(uint8_t reg, uint8_t val)
@@ -157,11 +174,11 @@ static bool mcp_set_bitrate(uint32_t bitrate)
 static void mcp_read_rx_frame(uint8_t base)
 {
     uint8_t buf[13];
+    uint8_t hdr[2] = { MCP_READ, base }; /* SIDH */
     cs_low();
-    (void)spi_txrx(MCP_READ);
-    (void)spi_txrx(base); /* SIDH */
-    for (int i = 0; i < 13; i++) {
-        buf[i] = spi_txrx(0xFF);
+    if (!spi_tx(hdr, 2) || !spi_rx(buf, 13)) {
+        cs_high();
+        return;
     }
     cs_high();
 
@@ -206,7 +223,12 @@ bool sniff_can_init(uint32_t bitrate)
     }
     s_present = true;
     s_fail_streak = 0;
-    s_ring_w = s_ring_r = s_ring_n = 0;
+    s_ring_w = s_ring_r = 0;
+    s_ring_dropped = 0;
+    s_hw_overflow = 0;
+    s_bits_acc = 0;
+    s_load_t0 = HAL_GetTick();
+    s_bus_load_pct = 0;
 
     mcp_set_bitrate(bitrate);
 
@@ -248,7 +270,9 @@ void sniff_can_enable(bool on)
 
 static void ring_push(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
 {
-    if (s_ring_n >= CAN_RING_N) {
+    uint8_t next = (uint8_t)((s_ring_w + 1u) % CAN_RING_N);
+    if (next == s_ring_r) {
+        s_ring_dropped++;
         return;
     }
     can_ring_t *f = &s_ring[s_ring_w];
@@ -264,16 +288,14 @@ static void ring_push(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_
     if (f->dlc && data) {
         memcpy(f->data, data, f->dlc);
     }
-    s_ring_w = (uint8_t)((s_ring_w + 1u) % CAN_RING_N);
-    s_ring_n++;
+    s_ring_w = next; /* publish after payload copy */
 }
 
 static void drain_hooks(void)
 {
-    while (s_ring_n > 0) {
+    while (s_ring_r != s_ring_w) {
         can_ring_t f = s_ring[s_ring_r];
         s_ring_r = (uint8_t)((s_ring_r + 1u) % CAN_RING_N);
-        s_ring_n--;
         if (s_frame_hook) {
             s_frame_hook(f.id, (f.flags & 1u) != 0, (f.flags & 2u) != 0,
                          f.dlc, f.data);
@@ -303,6 +325,12 @@ static void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const 
         flags |= FP_CAN_FLAG_RTR;
     }
     (void)sniff_queue_push(FP_TYPE_CAN, flags, payload, (uint16_t)(4u + n));
+    /* грубая оценка бит кадра (std/ext) для bus load */
+    {
+        uint32_t bits = ext ? 67u : 47u;
+        bits += (uint32_t)n * 8u;
+        s_bits_acc += bits;
+    }
     if (s_frame_hook) {
         ring_push(id, ext, rtr, n, data);
     }
@@ -341,9 +369,10 @@ void sniff_can_poll(void)
 
     if (!s_present) {
         if (now >= s_next_recover_ms) {
-            uint32_t backoff = 250u << (s_fail_streak > 4u ? 4u : s_fail_streak);
-            if (backoff > 5000u) {
-                backoff = 5000u;
+            uint32_t backoff = SNIFF_CAN_RECOVER_INITIAL_MS <<
+                               (s_fail_streak > 4u ? 4u : s_fail_streak);
+            if (backoff > SNIFF_CAN_RECOVER_MAX_MS) {
+                backoff = SNIFF_CAN_RECOVER_MAX_MS;
             }
             s_next_recover_ms = now + backoff;
             if (sniff_can_init(s_bitrate)) {
@@ -362,18 +391,32 @@ void sniff_can_poll(void)
     if (eflg == 0xFFu && stat == 0xFFu) {
         s_present = false;
         s_enabled = false;
-        s_next_recover_ms = now + 250u;
+        s_next_recover_ms = now + SNIFF_CAN_RECOVER_INITIAL_MS;
         return;
     }
 
     if (eflg & (MCP_EFLG_RX0OVR | MCP_EFLG_RX1OVR)) {
+        s_hw_overflow++;
         mcp_bitmod(MCP_EFLG, (uint8_t)(MCP_EFLG_RX0OVR | MCP_EFLG_RX1OVR), 0);
         mcp_write(MCP_CANINTF, 0x00);
     }
 
+    if ((now - s_load_t0) >= 1000u) {
+        uint32_t bits = s_bits_acc;
+        s_bits_acc = 0;
+        s_load_t0 = now;
+        if (s_bitrate > 0) {
+            uint32_t pct = (bits * 100u) / s_bitrate;
+            if (pct > 100u) {
+                pct = 100u;
+            }
+            s_bus_load_pct = (uint8_t)pct;
+        }
+    }
+
     /* Ушли из listen-only (сброс/глюк) — переинициализация */
     if (mode != MCP_REQOP_LISTEN && now >= s_next_recover_ms) {
-        s_next_recover_ms = now + 500u;
+        s_next_recover_ms = now + SNIFF_CAN_MODE_RETRY_MS;
         if (!sniff_can_init(s_bitrate)) {
             if (s_fail_streak < 8u) {
                 s_fail_streak++;
@@ -388,4 +431,19 @@ void sniff_can_poll(void)
 void sniff_can_on_int(void)
 {
     s_int_pending = 1;
+}
+
+uint32_t sniff_can_ring_dropped(void)
+{
+    return s_ring_dropped;
+}
+
+uint32_t sniff_can_hw_overflow(void)
+{
+    return s_hw_overflow;
+}
+
+uint8_t sniff_can_bus_load_pct(void)
+{
+    return s_bus_load_pct;
 }

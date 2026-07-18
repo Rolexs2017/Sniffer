@@ -1,12 +1,15 @@
 /**
  * @file storage_log.c
- * @brief Append-only текстовый лог в корне FAT16 на W25Q (8.3 имя) + ротация.
+ * @brief Append-only текстовый лог в корне FAT16 на W25Q (8.3 имя), 1 файл/протокол.
  */
 #include "storage_msc.h"
+#include "storage_log_queue.h"
+#include "storage_owner.h"
 #include <string.h>
 #include <stdio.h>
 
 #define PART_START_LBA  64u
+#define LOG_SYNC_BYTES  4096u
 
 typedef struct {
     uint32_t boot_lba;
@@ -28,12 +31,13 @@ typedef struct {
     uint16_t first_cl;
     uint16_t cur_cl;
     uint32_t pos_in_file;
+    uint32_t committed_size;
     uint8_t  open;
 } fat_log_t;
 
 static fat_log_t s_log;
 
-/* Базовые активные логи (без ротаций). */
+/* Лог-файлы протоколов (по одному). */
 static const char *const s_log_bases[] = {
     "MBLOG.TXT",
     "UARTLOG.TXT",
@@ -222,24 +226,6 @@ static bool parse_name_83(const char *name, char out11[11])
     return true;
 }
 
-/** Имя ротации: MBLOG.TXT → MBLOG1.TXT; UARTLOG.TXT → UARTLO1.TXT */
-static void make_rot_name(char out[13], const char *base_8_3, uint8_t rot)
-{
-    char name11[11];
-    char base[9];
-    uint8_t blen = 0;
-    parse_name_83(base_8_3, name11);
-    for (uint8_t i = 0; i < 8 && name11[i] != ' '; i++) {
-        base[blen++] = name11[i];
-    }
-    base[blen] = '\0';
-    if (blen > 6u) {
-        blen = 6u;
-        base[6] = '\0';
-    }
-    snprintf(out, 13, "%s%u.TXT", base, (unsigned)rot);
-}
-
 static bool dir_read_entry(uint16_t idx, uint8_t ent[32])
 {
     uint32_t off = (uint32_t)idx * 32u;
@@ -348,6 +334,52 @@ static bool log_seek_end(void)
     }
 }
 
+/*
+ * A reset after FAT allocation can leave a valid chain longer than the
+ * directory size.  Publish the allocated cluster boundary before appending:
+ * Windows can mount the file without following an orphaned tail.
+ */
+static bool log_recover_allocated_size(void)
+{
+    uint16_t cl = s_log.first_cl;
+    uint16_t count = 0;
+    uint16_t guard = 0;
+
+    while (cl >= 2u && cl < 0xFFF8u && guard++ <= s_log.max_cl) {
+        uint16_t next = 0;
+        count++;
+        if (!fat16_get(cl, &next)) {
+            return false;
+        }
+        if (next >= 0xFFF8u) {
+            break;
+        }
+        if (next < 2u) {
+            return false;
+        }
+        cl = next;
+    }
+
+    uint32_t allocated = (uint32_t)count * (uint32_t)s_log.spc * 512u;
+    if (allocated != s_log.file_size) {
+        /* Дир больше цепочки — усечь; цепочка больше дира — опубликовать границу. */
+        s_log.file_size = allocated;
+        if (!dir_update_size() || !storage_msc_sync()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool log_checkpoint(void)
+{
+    if (!dir_update_size() || !storage_msc_sync()) {
+        return false;
+    }
+    s_log.committed_size = s_log.file_size;
+    return true;
+}
+
 static bool clear_cluster(uint16_t cl)
 {
     uint8_t z[STORAGE_MSC_BLOCK_SIZE];
@@ -381,16 +413,6 @@ static bool delete_by_name11(const char name11[11])
     }
     ent[0] = 0xE5;
     return dir_write_entry((uint16_t)found, ent);
-}
-
-static bool rename_entry(uint16_t idx, const char new11[11])
-{
-    uint8_t ent[32];
-    if (!dir_read_entry(idx, ent)) {
-        return false;
-    }
-    memcpy(ent, new11, 11);
-    return dir_write_entry(idx, ent);
 }
 
 bool storage_log_is_open(void)
@@ -431,16 +453,26 @@ bool storage_log_clear_all(void)
     }
     for (unsigned i = 0; i < sizeof(s_log_bases) / sizeof(s_log_bases[0]); i++) {
         char name11[11];
-        char rot[13];
         parse_name_83(s_log_bases[i], name11);
         if (!delete_by_name11(name11)) {
             return false;
         }
-        for (uint8_t r = 1; r <= STORAGE_LOG_ROTATIONS; r++) {
-            make_rot_name(rot, s_log_bases[i], r);
-            parse_name_83(rot, name11);
-            if (!delete_by_name11(name11)) {
-                return false;
+    }
+    /* Старые архивы ротации (до отключения) — подчистить, если есть */
+    {
+        static const char *const legacy[] = {
+            "MBLOG1.TXT", "MBLOG2.TXT", "MBLOG3.TXT",
+            "UARTLO1.TXT", "UARTLO2.TXT", "UARTLO3.TXT",
+            "I2CLOG1.TXT", "I2CLOG2.TXT", "I2CLOG3.TXT",
+            "CANLOG1.TXT", "CANLOG2.TXT", "CANLOG3.TXT",
+            "OBDLOG1.TXT", "OBDLOG2.TXT", "OBDLOG3.TXT",
+        };
+        for (unsigned i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++) {
+            char name11[11];
+            if (parse_name_83(legacy[i], name11)) {
+                if (!delete_by_name11(name11)) {
+                    return false;
+                }
             }
         }
     }
@@ -452,14 +484,21 @@ bool storage_log_begin(const char *name_8_3)
     char name11[11];
     uint8_t ent[32];
 
+    if (s_log.open || !storage_owner_acquire(STORAGE_OWNER_LOGGING)) {
+        return false;
+    }
+    storage_log_q_reset_error();
     s_log.open = 0;
     if (!storage_msc_ensure_fat16()) {
+        storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
     if (!log_load_bpb()) {
+        storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
     if (!parse_name_83(name_8_3, name11)) {
+        storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
     memcpy(s_log.name11, name11, 11);
@@ -470,15 +509,22 @@ bool storage_log_begin(const char *name_8_3)
     if (found >= 0) {
         s_log.dir_idx = (uint16_t)found;
         if (!dir_read_entry(s_log.dir_idx, ent)) {
+            storage_owner_release(STORAGE_OWNER_LOGGING);
             return false;
         }
         s_log.first_cl = get_u16(&ent[26]);
         s_log.file_size = get_u32(&ent[28]);
+        if (!log_recover_allocated_size()) {
+            storage_owner_release(STORAGE_OWNER_LOGGING);
+            return false;
+        }
         if (!log_seek_end()) {
+            storage_owner_release(STORAGE_OWNER_LOGGING);
             return false;
         }
     } else {
         if (free_slot < 0) {
+            storage_owner_release(STORAGE_OWNER_LOGGING);
             return false;
         }
         s_log.dir_idx = (uint16_t)free_slot;
@@ -490,12 +536,19 @@ bool storage_log_begin(const char *name_8_3)
         s_log.cur_cl = 0;
         s_log.pos_in_file = 0;
         if (!dir_write_entry(s_log.dir_idx, ent)) {
+            storage_owner_release(STORAGE_OWNER_LOGGING);
             return false;
         }
     }
 
     s_log.open = 1;
-    return storage_msc_sync();
+    s_log.committed_size = s_log.file_size;
+    if (!storage_msc_sync()) {
+        s_log.open = 0;
+        storage_owner_release(STORAGE_OWNER_LOGGING);
+        return false;
+    }
+    return true;
 }
 
 static bool log_ensure_cluster(void)
@@ -509,7 +562,7 @@ static bool log_ensure_cluster(void)
         }
         s_log.first_cl = cl;
         s_log.cur_cl = cl;
-        return clear_cluster(cl);
+        return clear_cluster(cl) && log_checkpoint();
     }
 
     if (s_log.cur_cl < 2) {
@@ -530,132 +583,51 @@ static bool log_ensure_cluster(void)
                 return false;
             }
             s_log.cur_cl = cl;
-            return clear_cluster(cl);
+            return clear_cluster(cl) && log_checkpoint();
         }
         s_log.cur_cl = next;
     }
     return true;
 }
 
-static bool name11_to_str(const char name11[11], char out[13])
+/** Обнулить текущий открытый лог (достигнут лимит размера). */
+static bool log_truncate_open(void)
 {
-    uint8_t n = 0;
-    for (uint8_t i = 0; i < 8 && name11[i] != ' '; i++) {
-        out[n++] = name11[i];
-    }
-    out[n++] = '.';
-    for (uint8_t i = 8; i < 11 && name11[i] != ' '; i++) {
-        out[n++] = name11[i];
-    }
-    out[n] = '\0';
-    return n > 1;
-}
-
-static bool log_do_rotate(void)
-{
-    char active[13];
-    char rot_name[13];
-    char name11[11];
-
-    if (!name11_to_str(s_log.name11, active)) {
-        return false;
-    }
-    if (!dir_update_size()) {
-        return false;
-    }
-
-    /* Удалить самую старую копию */
-    make_rot_name(rot_name, active, STORAGE_LOG_ROTATIONS);
-    parse_name_83(rot_name, name11);
-    if (!delete_by_name11(name11)) {
-        return false;
-    }
-
-    /* Сдвиг: N-1 → N, …, 1 → 2 */
-    for (uint8_t r = STORAGE_LOG_ROTATIONS; r > 1u; r--) {
-        char from[13];
-        char to[13];
-        char from11[11];
-        char to11[11];
-        make_rot_name(from, active, (uint8_t)(r - 1u));
-        make_rot_name(to, active, r);
-        parse_name_83(from, from11);
-        parse_name_83(to, to11);
-        int free_slot = -1;
-        int idx = dir_find(from11, &free_slot);
-        (void)free_slot;
-        if (idx >= 0) {
-            /* цель не должна существовать (уже удалили max) */
-            int tfree = -1;
-            int tidx = dir_find(to11, &tfree);
-            (void)tfree;
-            if (tidx >= 0) {
-                if (!delete_by_name11(to11)) {
-                    return false;
-                }
-            }
-            if (!rename_entry((uint16_t)idx, to11)) {
-                return false;
-            }
-        }
-    }
-
-    /* Активный → …1 */
-    {
-        char to[13];
-        char to11[11];
-        make_rot_name(to, active, 1);
-        parse_name_83(to, to11);
-        int tfree = -1;
-        int tidx = dir_find(to11, &tfree);
-        (void)tfree;
-        if (tidx >= 0) {
-            if (!delete_by_name11(to11)) {
-                return false;
-            }
-        }
-        if (!rename_entry(s_log.dir_idx, to11)) {
-            return false;
-        }
-    }
-
-    /* Новый пустой активный файл */
-    int free_slot = -1;
-    int found = dir_find(s_log.name11, &free_slot);
-    if (found >= 0) {
-        if (!delete_by_name11(s_log.name11)) {
-            return false;
-        }
-        free_slot = -1;
-        found = dir_find(s_log.name11, &free_slot);
-    }
-    if (free_slot < 0) {
-        return false;
-    }
-    s_log.dir_idx = (uint16_t)free_slot;
     uint8_t ent[32];
+    if (!dir_read_entry(s_log.dir_idx, ent)) {
+        return false;
+    }
+    uint16_t first = get_u16(&ent[26]);
+    if (first >= 2u) {
+        if (!fat16_free_chain(first)) {
+            return false;
+        }
+    }
     memset(ent, 0, 32);
     memcpy(ent, s_log.name11, 11);
     ent[11] = 0x20;
+    put_u16(&ent[26], 0);
+    put_u32(&ent[28], 0);
     if (!dir_write_entry(s_log.dir_idx, ent)) {
         return false;
     }
     s_log.first_cl = 0;
     s_log.file_size = 0;
+    s_log.committed_size = 0;
     s_log.cur_cl = 0;
     s_log.pos_in_file = 0;
     return storage_msc_sync();
 }
 
-bool storage_log_write(const void *data, uint16_t len)
+bool storage_log_write_direct(const void *data, uint16_t len)
 {
     const uint8_t *p = (const uint8_t *)data;
-    if (!s_log.open || !p || len == 0) {
+    if (!s_log.open || !storage_owner_allow_log() || !p || len == 0) {
         return false;
     }
 
     if (s_log.file_size >= STORAGE_LOG_MAX_BYTES) {
-        if (!log_do_rotate()) {
+        if (!log_truncate_open()) {
             return false;
         }
     }
@@ -695,21 +667,37 @@ bool storage_log_write(const void *data, uint16_t len)
         if (s_log.pos_in_file > s_log.file_size) {
             s_log.file_size = s_log.pos_in_file;
         }
+        if ((s_log.file_size - s_log.committed_size) >= LOG_SYNC_BYTES) {
+            if (!log_checkpoint()) {
+                return false;
+            }
+        }
     }
     return true;
+}
+
+bool storage_log_write(const void *data, uint16_t len)
+{
+    if (!s_log.open || !storage_owner_allow_log()) {
+        return false;
+    }
+    return storage_log_q_push(data, len);
 }
 
 bool storage_log_end(void)
 {
     if (!s_log.open) {
+        storage_owner_release(STORAGE_OWNER_LOGGING);
         return true;
     }
-    if (!dir_update_size()) {
+    if (!storage_log_q_flush() || !dir_update_size()) {
         s_log.open = 0;
+        storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
     bool ok = storage_msc_sync();
     s_log.open = 0;
+    storage_owner_release(STORAGE_OWNER_LOGGING);
     return ok;
 }
 

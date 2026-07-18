@@ -104,6 +104,73 @@ bool storage_msc_write_cached(uint32_t lba, const uint8_t *buf, uint32_t count)
     return true;
 }
 
+bool storage_msc_read_bytes(uint32_t lba, uint32_t offset, uint8_t *buf, uint32_t len)
+{
+    if (!buf || len == 0 || offset >= STORAGE_MSC_BLOCK_SIZE) {
+        return false;
+    }
+    uint32_t max = storage_msc_block_count();
+    if (lba >= max) {
+        return false;
+    }
+    uint32_t avail = (max - lba) * STORAGE_MSC_BLOCK_SIZE;
+    if (offset >= avail || len > (avail - offset)) {
+        return false;
+    }
+
+    while (len > 0) {
+        uint32_t erase_idx = (lba * STORAGE_MSC_BLOCK_SIZE) / W25Q_SECTOR_SIZE;
+        uint32_t erase_off = (lba * STORAGE_MSC_BLOCK_SIZE) % W25Q_SECTOR_SIZE + offset;
+        uint32_t chunk = STORAGE_MSC_BLOCK_SIZE - offset;
+        if (chunk > len) {
+            chunk = len;
+        }
+        if (!load_erase_block(erase_idx)) {
+            return false;
+        }
+        memcpy(buf, s_sector_buf + erase_off, chunk);
+        buf += chunk;
+        len -= chunk;
+        lba++;
+        offset = 0;
+    }
+    return true;
+}
+
+bool storage_msc_write_bytes(uint32_t lba, uint32_t offset, const uint8_t *buf, uint32_t len)
+{
+    if (!buf || len == 0 || offset >= STORAGE_MSC_BLOCK_SIZE) {
+        return false;
+    }
+    uint32_t max = storage_msc_block_count();
+    if (lba >= max) {
+        return false;
+    }
+    uint32_t avail = (max - lba) * STORAGE_MSC_BLOCK_SIZE;
+    if (offset >= avail || len > (avail - offset)) {
+        return false;
+    }
+
+    while (len > 0) {
+        uint32_t erase_idx = (lba * STORAGE_MSC_BLOCK_SIZE) / W25Q_SECTOR_SIZE;
+        uint32_t erase_off = (lba * STORAGE_MSC_BLOCK_SIZE) % W25Q_SECTOR_SIZE + offset;
+        uint32_t chunk = STORAGE_MSC_BLOCK_SIZE - offset;
+        if (chunk > len) {
+            chunk = len;
+        }
+        if (!load_erase_block(erase_idx)) {
+            return false;
+        }
+        memcpy(s_sector_buf + erase_off, buf, chunk);
+        s_dirty = 1;
+        buf += chunk;
+        len -= chunk;
+        lba++;
+        offset = 0;
+    }
+    return flush_cache();
+}
+
 bool storage_msc_sync(void)
 {
     return flush_cache();

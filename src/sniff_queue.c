@@ -7,24 +7,28 @@
 static fp_frame_t s_q[SNIFF_FRAME_QUEUE];
 static volatile uint16_t s_head;
 static volatile uint16_t s_tail;
-static volatile uint16_t s_count;
 static volatile uint32_t s_dropped;
 
 void sniff_queue_init(void)
 {
-    s_head = s_tail = s_count = 0;
+    s_head = s_tail = 0;
     s_dropped = 0;
     memset(s_q, 0, sizeof(s_q));
 }
 
 bool sniff_queue_push(uint8_t type, uint8_t flags, const uint8_t *payload, uint16_t len)
 {
+    uint32_t primask;
     if (len > FP_MAX_PAYLOAD) {
         s_dropped++;
         return false;
     }
-    if (s_count >= SNIFF_FRAME_QUEUE) {
+    primask = __get_PRIMASK();
+    __disable_irq();
+    uint16_t next = (uint16_t)((s_head + 1u) % SNIFF_FRAME_QUEUE);
+    if (next == s_tail) {
         s_dropped++;
+        __set_PRIMASK(primask);
         return false; /* drop */
     }
 
@@ -36,19 +40,26 @@ bool sniff_queue_push(uint8_t type, uint8_t flags, const uint8_t *payload, uint1
         memcpy(f->payload, payload, len);
     }
 
-    s_head = (uint16_t)((s_head + 1u) % SNIFF_FRAME_QUEUE);
-    s_count++;
+    s_head = next; /* publish only after the payload copy */
+    __set_PRIMASK(primask);
     return true;
 }
 
 bool sniff_queue_pop(fp_frame_t *out)
 {
-    if (!out || s_count == 0) {
+    uint32_t primask;
+    if (!out) {
+        return false;
+    }
+    primask = __get_PRIMASK();
+    __disable_irq();
+    if (s_tail == s_head) {
+        __set_PRIMASK(primask);
         return false;
     }
     *out = s_q[s_tail];
     s_tail = (uint16_t)((s_tail + 1u) % SNIFF_FRAME_QUEUE);
-    s_count--;
+    __set_PRIMASK(primask);
     return true;
 }
 

@@ -7,6 +7,7 @@
 #include "frame_proto.h"
 #include "sniffer_config.h"
 #include "main.h"
+#include <string.h>
 
 extern UART_HandleTypeDef huart6;
 
@@ -57,6 +58,15 @@ void sniff_rs485_set_frame_hook(sniff_rs485_frame_fn fn)
     s_frame_hook = fn;
 }
 
+void sniff_rs485_set_idle_ms(uint16_t ms)
+{
+    if (ms == 0) {
+        s_idle_ms = sniff_uart_idle_ms(s_baud ? s_baud : SNIFF_RS485_BAUD);
+    } else {
+        s_idle_ms = ms;
+    }
+}
+
 void sniff_rs485_enable(bool on)
 {
     s_enabled = on;
@@ -81,9 +91,23 @@ void sniff_rs485_poll(void)
     if ((HAL_GetTick() - s_last_ms) < s_idle_ms && s_len < SNIFF_UART_RX_BUF) {
         return;
     }
-    if (s_frame_hook) {
-        s_frame_hook(s_buf, s_len);
+    uint8_t frame[SNIFF_UART_RX_BUF];
+    uint16_t len;
+    HAL_NVIC_DisableIRQ(USART6_IRQn);
+    len = s_len;
+    if (len > SNIFF_UART_RX_BUF) {
+        len = SNIFF_UART_RX_BUF;
     }
-    (void)sniff_queue_push(FP_TYPE_RS485, 0, s_buf, s_len);
+    if (len) {
+        memcpy(frame, s_buf, len);
+    }
     s_len = 0;
+    HAL_NVIC_EnableIRQ(USART6_IRQn);
+    if (len == 0) {
+        return;
+    }
+    if (s_frame_hook) {
+        s_frame_hook(frame, len);
+    }
+    (void)sniff_queue_push(FP_TYPE_RS485, 0, frame, len);
 }

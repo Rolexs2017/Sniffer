@@ -8,6 +8,7 @@
 #include "sniff_usart.h"
 #include "sniff_rs485.h"
 #include "sniff_i2c.h"
+#include "storage_log_queue.h"
 #include "main.h"
 #include <string.h>
 
@@ -65,14 +66,19 @@ static void recover_usart2(void)
     if (now < s_u2_next_ms) {
         return;
     }
-    s_u2_next_ms = now + 200u;
+    s_u2_next_ms = now + SNIFF_UART_RECOVER_DELAY_MS;
     s_u2_need_recover = 0;
     (void)HAL_UART_AbortReceive_IT(&huart2);
     uart_clear_errors(&huart2);
     sniff_usart_set_config(s_usart_baud, s_usart_fmt);
-    (void)sniff_usart_init(s_usart_baud);
+    if (!sniff_usart_init(s_usart_baud)) {
+        s_u2_need_recover = 1;
+        return;
+    }
     sniff_usart_enable((s_channels & SNIFF_CH_USART) != 0);
-    (void)HAL_UART_Receive_IT(&huart2, &s_u2, 1);
+    if (HAL_UART_Receive_IT(&huart2, &s_u2, 1) != HAL_OK) {
+        s_u2_need_recover = 1;
+    }
 }
 
 static void recover_usart6(void)
@@ -85,14 +91,19 @@ static void recover_usart6(void)
     if (now < s_u6_next_ms) {
         return;
     }
-    s_u6_next_ms = now + 200u;
+    s_u6_next_ms = now + SNIFF_UART_RECOVER_DELAY_MS;
     s_u6_need_recover = 0;
     (void)HAL_UART_AbortReceive_IT(&huart6);
     uart_clear_errors(&huart6);
     sniff_rs485_set_config(s_rs485_baud, s_rs485_fmt);
-    (void)sniff_rs485_init(s_rs485_baud);
+    if (!sniff_rs485_init(s_rs485_baud)) {
+        s_u6_need_recover = 1;
+        return;
+    }
     sniff_rs485_enable((s_channels & SNIFF_CH_RS485) != 0);
-    (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
+    if (HAL_UART_Receive_IT(&huart6, &s_u6, 1) != HAL_OK) {
+        s_u6_need_recover = 1;
+    }
 }
 
 static void uart_health_check(void)
@@ -134,6 +145,7 @@ void sniff_app_init(void)
 void sniff_app_poll(void)
 {
     uart_health_check();
+    storage_log_q_poll();
 
     if (s_channels & SNIFF_CH_USART) {
         sniff_usart_poll();

@@ -1,0 +1,42 @@
+# SESSION OBD/UDS 500k filt=OBD
+
+TX (id-0x7DF, svc-01, pid-0C, datd-02010C)
+
+RX (id-0x7E8, svc-41, pid-0C, RPM=3000, datd-04410C0BB8)
+
+TX (id-0x7DF, svc-01, pid-0D, datd-02010D)
+
+RX (id-0x7E8, svc-41, pid-0D, SPEED=72, datd-03410D48)
+
+TX (id-0x7DF, svc-01, pid-05, datd-020105)
+
+RX (id-0x7E8, svc-41, pid-05, ECT=90C, datd-0341055A)
+
+TX (id-0x7E0, svc-22, DID-F190, datd-0322F190)
+
+ISOTP (id-0x7E8, pci-10, n-8)
+
+ISOTP (id-0x7E8, pci-21, n-8)
+
+ISOTP (id-0x7E8, pci-22, n-8)
+
+RX (id-0x7E8, svc-62, DID-F190, VIN=TESTVIN1234567890)
+
+TX (id-0x7DF, svc-01, pid-0C, datd-02010C)
+
+RX (id-0x7E8, svc-41, pid-0C, RPM=850, datd-04410C0352)
+
+TX (id-0x7E0, svc-22, DID-F187, datd-0322F187)
+
+RX (id-0x7E8, NRC-SNSI/11, req_svc-22, datd-037F2211)
+
+# MARK after NRC
+
+TX (id-0x7DF, svc-01, pid-0D, datd-02010D)
+
+RX (id-0x7E8, svc-41, pid-0D, SPEED=0, datd-03410D00)
+
+TX (id-0x7DF, svc-09, pid-02, datd-020902)
+
+RX (id-0x7E8, svc-49, pid-02, VIN=WVWZZZ1JZ3W386752)
+

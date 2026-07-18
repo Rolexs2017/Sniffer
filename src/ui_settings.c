@@ -7,14 +7,21 @@
 #include <string.h>
 #include <stddef.h>
 
-#define UI_SET_MAGIC   0x534E4655u /* 'SNFU' */
+#define UI_SET_MAGIC   0x534E4632u /* 'SNF2' */
 #define UI_SET_ADDR    (W25Q_FLASH_SIZE - W25Q_SECTOR_SIZE)
 
 typedef struct {
     uint32_t magic;
     uint8_t  brightness;
-    uint8_t  reserved[3];
+    uint8_t  usb_readonly;
+    uint8_t  mb_scan_from;
+    uint8_t  mb_scan_to;
+    uint16_t uart_idle_ms;
+    uint8_t  trig_stop_frames;
+    uint8_t  wall_valid;
+    uint16_t trig_stop_ms;
     uint16_t x_min, x_max, y_min, y_max;
+    uint32_t wall_unix;
     uint32_t crc;
 } ui_set_blob_t;
 
@@ -33,11 +40,20 @@ void ui_settings_defaults(ui_settings_t *s)
     if (!s) {
         return;
     }
+    memset(s, 0, sizeof(*s));
     s->brightness = 100;
     s->cal.x_min = 200;
     s->cal.x_max = 3900;
     s->cal.y_min = 200;
     s->cal.y_max = 3900;
+    s->uart_idle_ms = 5;
+    s->mb_scan_from = 1;
+    s->mb_scan_to = 32;
+    s->usb_readonly = 0;
+    s->trig_stop_frames = 0;
+    s->trig_stop_ms = 0;
+    s->wall_unix = 0;
+    s->wall_valid = 0;
 }
 
 bool ui_settings_load(ui_settings_t *s)
@@ -66,6 +82,19 @@ bool ui_settings_load(ui_settings_t *s)
         s->cal.y_min = b.y_min;
         s->cal.y_max = b.y_max;
     }
+    if (b.uart_idle_ms >= 1u && b.uart_idle_ms <= 200u) {
+        s->uart_idle_ms = b.uart_idle_ms;
+    }
+    if (b.mb_scan_from >= 1u && b.mb_scan_to >= b.mb_scan_from &&
+        b.mb_scan_to <= 247u) {
+        s->mb_scan_from = b.mb_scan_from;
+        s->mb_scan_to = b.mb_scan_to;
+    }
+    s->usb_readonly = b.usb_readonly ? 1u : 0u;
+    s->trig_stop_frames = b.trig_stop_frames;
+    s->trig_stop_ms = b.trig_stop_ms;
+    s->wall_unix = b.wall_unix;
+    s->wall_valid = b.wall_valid ? 1u : 0u;
     return true;
 }
 
@@ -78,10 +107,18 @@ bool ui_settings_save(const ui_settings_t *s)
     memset(&b, 0, sizeof(b));
     b.magic = UI_SET_MAGIC;
     b.brightness = s->brightness;
+    b.usb_readonly = s->usb_readonly ? 1u : 0u;
+    b.mb_scan_from = s->mb_scan_from;
+    b.mb_scan_to = s->mb_scan_to;
+    b.uart_idle_ms = s->uart_idle_ms;
+    b.trig_stop_frames = s->trig_stop_frames;
+    b.wall_valid = s->wall_valid ? 1u : 0u;
+    b.trig_stop_ms = s->trig_stop_ms;
     b.x_min = s->cal.x_min;
     b.x_max = s->cal.x_max;
     b.y_min = s->cal.y_min;
     b.y_max = s->cal.y_max;
+    b.wall_unix = s->wall_unix;
     b.crc = blob_crc(&b);
     if (!w25q_sector_erase(UI_SET_ADDR)) {
         return false;
