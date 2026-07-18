@@ -121,18 +121,36 @@ bool storage_msc_read_bytes(uint32_t lba, uint32_t offset, uint8_t *buf, uint32_
     while (len > 0) {
         uint32_t erase_idx = (lba * STORAGE_MSC_BLOCK_SIZE) / W25Q_SECTOR_SIZE;
         uint32_t erase_off = (lba * STORAGE_MSC_BLOCK_SIZE) % W25Q_SECTOR_SIZE + offset;
-        uint32_t chunk = STORAGE_MSC_BLOCK_SIZE - offset;
+        uint32_t in_erase = W25Q_SECTOR_SIZE - erase_off;
+        uint32_t chunk = in_erase;
         if (chunk > len) {
             chunk = len;
         }
-        if (!load_erase_block(erase_idx)) {
-            return false;
+
+        /* Уже в кэше — без лишнего SPI */
+        if ((int32_t)erase_idx == s_cached_erase) {
+            memcpy(buf, s_sector_buf + erase_off, chunk);
+        } else if (!s_dirty) {
+            /* Прямое чтение нужного куска (не тянем весь 4K erase-блок) */
+            uint32_t addr = erase_idx * W25Q_SECTOR_SIZE + erase_off;
+            if (!w25q_read(addr, buf, chunk)) {
+                return false;
+            }
+        } else {
+            if (!load_erase_block(erase_idx)) {
+                return false;
+            }
+            memcpy(buf, s_sector_buf + erase_off, chunk);
         }
-        memcpy(buf, s_sector_buf + erase_off, chunk);
+
         buf += chunk;
         len -= chunk;
-        lba++;
-        offset = 0;
+        /* Сдвиг LBA/offset по байтам */
+        {
+            uint32_t abs = lba * STORAGE_MSC_BLOCK_SIZE + offset + chunk;
+            lba = abs / STORAGE_MSC_BLOCK_SIZE;
+            offset = abs % STORAGE_MSC_BLOCK_SIZE;
+        }
     }
     return true;
 }
@@ -168,7 +186,8 @@ bool storage_msc_write_bytes(uint32_t lba, uint32_t offset, const uint8_t *buf, 
         lba++;
         offset = 0;
     }
-    return flush_cache();
+    /* Flush на SCSI SYNC / usb_msc_stop — не erase на каждый 512 B */
+    return true;
 }
 
 bool storage_msc_sync(void)

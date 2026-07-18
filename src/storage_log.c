@@ -40,6 +40,20 @@ typedef struct {
 static fat_log_t s_log;
 static const char *s_begin_err = "";
 
+/* Кэш сектора FAT16 — seek по МБ-логам иначе O(clusters) чтений flash */
+static uint8_t  s_fat_cache[STORAGE_MSC_BLOCK_SIZE];
+static uint32_t s_fat_cache_sec = 0xFFFFFFFFu;
+static uint8_t  s_fat_cache_valid;
+
+/* Курсор RO-seek: продолжать от прошлого кластера при листании на LCD */
+static char     s_ro_seek_name[11];
+static uint16_t s_ro_seek_first;
+static uint16_t s_ro_seek_cl;
+static uint32_t s_ro_seek_off; /* смещение файла в начале s_ro_seek_cl */
+static uint8_t  s_ro_seek_valid;
+
+static uint8_t  s_ro_secbuf[STORAGE_MSC_BLOCK_SIZE];
+
 /* Лог-файлы протоколов (по одному) + дампы карт. */
 static const char *const s_log_bases[] = {
     "MBLOG.TXT",
@@ -127,12 +141,24 @@ static bool fat16_get(uint16_t cl, uint16_t *out)
     uint32_t off = (uint32_t)cl * 2u;
     uint32_t sec = off / 512u;
     uint32_t idx = off % 512u;
-    uint8_t fs[STORAGE_MSC_BLOCK_SIZE];
-    if (!storage_msc_read(s_log.fat1 + sec, fs, 1)) {
-        return false;
+
+    /* Кэш сектора FAT — без него seek по большому файлу бьёт flash на каждый кластер */
+    if (!s_fat_cache_valid || s_fat_cache_sec != sec) {
+        if (!storage_msc_read(s_log.fat1 + sec, s_fat_cache, 1)) {
+            s_fat_cache_valid = 0;
+            return false;
+        }
+        s_fat_cache_sec = sec;
+        s_fat_cache_valid = 1;
     }
-    *out = get_u16(&fs[idx]);
+    *out = get_u16(&s_fat_cache[idx]);
     return true;
+}
+
+static void fat16_cache_invalidate(void)
+{
+    s_fat_cache_valid = 0;
+    s_ro_seek_valid = 0;
 }
 
 static bool fat16_set(uint16_t cl, uint16_t val)
@@ -148,6 +174,7 @@ static bool fat16_set(uint16_t cl, uint16_t val)
         return false;
     }
     put_u16(&fs[idx], val);
+    fat16_cache_invalidate();
     if (!storage_msc_write_cached(s_log.fat1 + sec, fs, 1)) {
         return false;
     }
@@ -195,6 +222,7 @@ static uint16_t fat16_alloc(void)
             uint16_t e = get_u16(&fs[idx]);
             if (e == 0) {
                 put_u16(&fs[idx], 0xFFFF);
+                fat16_cache_invalidate();
                 if (!storage_msc_write_cached(s_log.fat1 + sec, fs, 1)) {
                     return 0;
                 }
@@ -838,6 +866,7 @@ bool storage_log_read_at(const char *name_8_3, uint32_t offset,
     uint8_t *out = (uint8_t *)dst;
     uint16_t first = 0;
     uint32_t fsize = 0;
+    char name11[11];
     if (got) {
         *got = 0;
     }
@@ -850,50 +879,89 @@ bool storage_log_read_at(const char *name_8_3, uint32_t offset,
     if (offset >= fsize || first < 2u) {
         return true; /* EOF */
     }
+    if (!parse_name_83(name_8_3, name11)) {
+        return false;
+    }
     uint32_t remain_file = fsize - offset;
     if (len > remain_file) {
         len = (uint16_t)remain_file;
     }
 
     uint32_t csize = (uint32_t)s_log.spc * 512u;
+    if (csize == 0u) {
+        return false;
+    }
+
     uint16_t cl = first;
     uint32_t skip = offset;
+    uint32_t base_off = 0;
+
+    /* Продолжить seek с прошлого курсора (листание лога на LCD) */
+    if (s_ro_seek_valid &&
+        s_ro_seek_first == first &&
+        memcmp(s_ro_seek_name, name11, 11) == 0 &&
+        offset >= s_ro_seek_off) {
+        cl = s_ro_seek_cl;
+        skip = offset - s_ro_seek_off;
+        base_off = s_ro_seek_off;
+    }
+
+    uint16_t guard = 0;
     while (skip >= csize) {
         uint16_t next = 0;
         if (!fat16_get(cl, &next) || next < 2u || next >= 0xFFF8u) {
-            return false;
+            /* Цепочка короче dir size — как EOF, не «ошибка чтения» */
+            return true;
         }
         cl = next;
         skip -= csize;
+        base_off += csize;
+        if ((++guard & 0x1Fu) == 0u) {
+            watchdog_kick();
+        }
+        if (guard > s_log.max_cl) {
+            return true;
+        }
     }
+
+    s_ro_seek_first = first;
+    memcpy(s_ro_seek_name, name11, 11);
+    s_ro_seek_cl = cl;
+    s_ro_seek_off = base_off;
+    s_ro_seek_valid = 1;
 
     uint16_t done = 0;
     while (done < len) {
         uint32_t off_in_cl = skip;
         skip = 0;
         uint32_t space = csize - off_in_cl;
-        uint16_t chunk = (uint16_t)(len - done);
-        if (chunk > space) {
-            chunk = (uint16_t)space;
+        uint32_t need = (uint32_t)(len - done);
+        if (need > space) {
+            need = space;
+        }
+        if (need == 0u) {
+            break;
         }
 
-        uint32_t left = chunk;
+        uint32_t left = need;
         uint32_t pos = off_in_cl;
         while (left > 0) {
             uint32_t sec_in_cl = pos / 512u;
             uint32_t byte_in_sec = pos % 512u;
             uint32_t lba = cluster_lba(cl) + sec_in_cl;
-            uint8_t secbuf[STORAGE_MSC_BLOCK_SIZE];
-            if (!storage_msc_read(lba, secbuf, 1)) {
-                return false;
+            if (!storage_msc_read(lba, s_ro_secbuf, 1)) {
+                if (got) {
+                    *got = done;
+                }
+                return done > 0;
             }
-            uint16_t can = (uint16_t)(512u - byte_in_sec);
+            uint32_t can = 512u - byte_in_sec;
             if (can > left) {
-                can = (uint16_t)left;
+                can = left;
             }
-            memcpy(out + done, &secbuf[byte_in_sec], can);
+            memcpy(out + done, &s_ro_secbuf[byte_in_sec], can);
             done = (uint16_t)(done + can);
-            left = (uint16_t)(left - can);
+            left -= can;
             pos += can;
         }
 
@@ -903,6 +971,9 @@ bool storage_log_read_at(const char *name_8_3, uint32_t offset,
                 break;
             }
             cl = next;
+            base_off += csize;
+            s_ro_seek_cl = cl;
+            s_ro_seek_off = base_off;
         }
     }
     if (got) {

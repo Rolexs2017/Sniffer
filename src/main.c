@@ -10,6 +10,7 @@
 #include "usb_msc.h"
 #include "watchdog.h"
 #include "sys_status.h"
+#include "scope.h"
 
 SPI_HandleTypeDef  hspi1;
 SPI_HandleTypeDef  hspi3;
@@ -46,11 +47,14 @@ int main(void)
     HAL_Delay(100);
 
     sniff_app_init();
+    (void)scope_init();
     watchdog_init();
 
     while (1) {
-        sniff_app_poll();
-        usb_msc_poll();
+        if (!scope_active()) {
+            sniff_app_poll();
+            usb_msc_poll();
+        }
         ui_poll();
         watchdog_kick();
     }
@@ -130,12 +134,14 @@ static void MX_GPIO_Init(void)
     HAL_GPIO_Init(SNIFF_RS485_DE_PORT, &gpio);
     HAL_GPIO_WritePin(SNIFF_RS485_DE_PORT, SNIFF_RS485_DE_PIN, GPIO_PIN_RESET);
 
-    /* W25Q CS PA4 — HIGH idle */
+    /* W25Q CS PA4 — HIGH idle, VERY_HIGH под 42 МГц SPI */
+    gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
     gpio.Pin = W25Q_CS_PIN;
     HAL_GPIO_Init(W25Q_CS_PORT, &gpio);
     HAL_GPIO_WritePin(W25Q_CS_PORT, W25Q_CS_PIN, GPIO_PIN_SET);
 
     /* MCP2515 CS PB0 — HIGH idle */
+    gpio.Speed = GPIO_SPEED_FREQ_HIGH;
     gpio.Pin = MCP2515_CS_PIN;
     HAL_GPIO_Init(MCP2515_CS_PORT, &gpio);
     HAL_GPIO_WritePin(MCP2515_CS_PORT, MCP2515_CS_PIN, GPIO_PIN_SET);

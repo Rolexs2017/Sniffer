@@ -35,14 +35,15 @@ flowchart TB
 |-----|---------|-------------|------------|
 | PA0 | KEY | IN, pull-up | Кнопка платы, active low |
 | PA1 | T_IRQ | IN | XPT2046 interrupt |
+| PA2 | ADC1_IN2 | IN (analog) | Осциллограф (0…3.3 V) |
 | PA3 | USART2 RX | IN | Сниффер UART |
 | PA4 | W25Q CS | OUT | Soft CS, idle HIGH |
 | PA5 | SPI1 SCK | OUT | W25Q + MCP2515 |
 | PA6 | SPI1 MISO | IN | |
 | PA7 | SPI1 MOSI | OUT | |
-| PA8 | TFT BL | OUT | Подсветка |
+| PA8 | TFT BL | OUT PWM | TIM1_CH1, 30 кГц |
 | PA9 | — / VBUS sense | IN | при USB MSC (TinyUSB) |
-| PA10 | — | — | свободен |
+| PA10 | тест 30 кГц | OUT PWM | TIM1_CH3 50% — замкни на PA2 |
 | PA11 | USART6 TX / USB D− | — | RS485 **или** USB |
 | PA12 | USART6 RX / USB D+ | — | RS485 **или** USB |
 | PA15 | T_CS | OUT | Touch chip-select |

@@ -27,6 +27,7 @@ extern "C" {
 bool ili9341_init(void);
 void ili9341_fill(uint16_t color);
 void ili9341_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color);
+void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color);
 void ili9341_draw_str(uint16_t x, uint16_t y, const char *s, uint16_t fg, uint16_t bg, uint8_t scale);
 uint16_t ili9341_str_width(const char *s, uint8_t scale);
 /** Яркость подсветки 0…100 % (PWM на PA8 / TIM1_CH1). */

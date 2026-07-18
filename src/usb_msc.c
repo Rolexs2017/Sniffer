@@ -9,6 +9,7 @@
 #include "storage_log_queue.h"
 #include "storage_owner.h"
 #include "w25q128.h"
+#include "spi1_bus.h"
 #include "sniff_app.h"
 #include "sniffer_config.h"
 #include "main.h"
@@ -105,8 +106,13 @@ bool usb_msc_start(void)
         return false;
     }
 
+    /* Flash только у MSC: остановить sniff (особенно CAN/MCP на SPI1) */
+    sniff_app_set_channels(0);
     sniff_app_pause_rs485();
     HAL_UART_DeInit(&huart6);
+
+    /* Макс. SPI1 (~42 МГц) на время копирования с ПК */
+    spi1_w25q_boost(true);
 
     /* Разметка flash ДО enumeration — иначе Windows видит сырой диск */
     snprintf(s_diag, sizeof(s_diag), "Format...");
@@ -116,12 +122,14 @@ bool usb_msc_start(void)
     if (!w25q_is_present()) {
         snprintf(s_diag, sizeof(s_diag), "NoW25Q %06lX",
                  (unsigned long)(w25q_jedec_id() & 0xFFFFFFu));
+        spi1_w25q_boost(false);
         restore_usart6();
         storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
     if (!storage_msc_ensure_fat16()) {
         snprintf(s_diag, sizeof(s_diag), "FAT fail");
+        spi1_w25q_boost(false);
         restore_usart6();
         storage_owner_release(STORAGE_OWNER_USB);
         return false;
@@ -136,6 +144,7 @@ bool usb_msc_start(void)
     if ((id_before & 0xFFFF0000u) == 0) {
         snprintf(s_diag, sizeof(s_diag), "NOCLK id=0");
         usb_gpio_deinit();
+        spi1_w25q_boost(false);
         restore_usart6();
         storage_owner_release(STORAGE_OWNER_USB);
         return false;
@@ -145,6 +154,7 @@ bool usb_msc_start(void)
     if (!tud_init(0)) {
         snprintf(s_diag, sizeof(s_diag), "tud_init fail");
         usb_gpio_deinit();
+        spi1_w25q_boost(false);
         restore_usart6();
         storage_owner_release(STORAGE_OWNER_USB);
         return false;
@@ -182,6 +192,7 @@ void usb_msc_stop(void)
     s_active = 0;
     s_mounted = 0;
     (void)storage_msc_sync();
+    spi1_w25q_boost(false);
     storage_owner_release(STORAGE_OWNER_USB);
     SNIFF_LED_OFF();
 }
@@ -362,6 +373,9 @@ int32_t tud_msc_scsi_cb(uint8_t lun, uint8_t const scsi_cmd[16], void *buffer, u
     switch (scsi_cmd[0]) {
     case SCSI_CMD_PREVENT_ALLOW_MEDIUM_REMOVAL:
         return 0;
+    case 0x35: /* SYNCHRONIZE CACHE (10) — нет в enum TinyUSB */
+    case 0x91: /* SYNCHRONIZE CACHE (16) */
+        return storage_msc_sync() ? 0 : -1;
     default:
         return -1;
     }
@@ -373,6 +387,7 @@ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, boo
     (void)power_condition;
     (void)load_eject;
     if (!start) {
+        (void)storage_msc_sync();
         s_mounted = 0;
     }
     return true;

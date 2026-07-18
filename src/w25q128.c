@@ -40,7 +40,7 @@ static bool spi_rx(uint8_t *p, size_t n)
     if (n == 0) {
         return true;
     }
-    /* Длинные блоки: ~42 МГц → ~0.2 мкс/байт; запас на HAL */
+    /* Длинные блоки: запас на HAL (до ~42 МГц в USB boost) */
     uint32_t to = 50u + (uint32_t)(n / 8u);
     if (to < 200u) {
         to = 200u;

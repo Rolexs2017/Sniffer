@@ -82,6 +82,13 @@ extern "C" {
 #define W25Q_CS_PORT            GPIOA
 #define W25Q_CS_PIN             GPIO_PIN_4
 
+/* Осциллограф: ADC1_IN2 */
+#define SCOPE_ADC_PORT          GPIOA
+#define SCOPE_ADC_PIN           GPIO_PIN_2
+/* Тестовый меандр 30 кГц (TIM1_CH3) — замкнуть на SCOPE_ADC_PIN */
+#define SCOPE_TEST_OUT_PORT     GPIOA
+#define SCOPE_TEST_OUT_PIN      GPIO_PIN_10
+
 /* Внешний MCP2515 (опционально) — тот же SPI1, отдельный CS */
 #define MCP2515_CS_PORT         GPIOB
 #define MCP2515_CS_PIN          GPIO_PIN_0

@@ -25,10 +25,11 @@ static void backlight_pwm_init(void)
     g.Alternate = GPIO_AF1_TIM1;
     HAL_GPIO_Init(TFT_BL_PORT, &g);
 
+    /* TIM1 @ 84 МГц: PSC=0, ARR=2799 → 30 кГц (и BL, и тест PA10) */
     s_htim1.Instance = TIM1;
-    s_htim1.Init.Prescaler = 83;
+    s_htim1.Init.Prescaler = 0;
     s_htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-    s_htim1.Init.Period = 999;
+    s_htim1.Init.Period = 2799;
     s_htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     s_htim1.Init.RepetitionCounter = 0;
     s_htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -43,7 +44,7 @@ static void backlight_pwm_init(void)
 
     TIM_OC_InitTypeDef oc = {0};
     oc.OCMode = TIM_OCMODE_PWM1;
-    oc.Pulse = 999;
+    oc.Pulse = 2799;
     oc.OCPolarity = TIM_OCPOLARITY_HIGH;
     oc.OCNPolarity = TIM_OCNPOLARITY_HIGH;
     oc.OCFastMode = TIM_OCFAST_DISABLE;
@@ -51,6 +52,17 @@ static void backlight_pwm_init(void)
     oc.OCNIdleState = TIM_OCNIDLESTATE_RESET;
     (void)HAL_TIM_PWM_ConfigChannel(&s_htim1, &oc, TIM_CHANNEL_1);
     (void)HAL_TIM_PWM_Start(&s_htim1, TIM_CHANNEL_1);
+
+    /* PA10 TIM1_CH3 — прямоугольник 30 кГц 50% для проверки осциллографа */
+    g.Pin = GPIO_PIN_10;
+    g.Speed = GPIO_SPEED_FREQ_HIGH;
+    g.Alternate = GPIO_AF1_TIM1;
+    g.Mode = GPIO_MODE_AF_PP;
+    HAL_GPIO_Init(GPIOA, &g);
+    oc.Pulse = 1400; /* ~50% */
+    (void)HAL_TIM_PWM_ConfigChannel(&s_htim1, &oc, TIM_CHANNEL_3);
+    (void)HAL_TIM_PWM_Start(&s_htim1, TIM_CHANNEL_3);
+
     __HAL_TIM_MOE_ENABLE(&s_htim1);
     s_bl_pwm_ok = 1;
 }
@@ -65,7 +77,7 @@ void ili9341_set_backlight(uint8_t percent)
     }
     s_bl_pct = percent;
     if (s_bl_pwm_ok) {
-        uint32_t pulse = ((uint32_t)percent * 999u) / 100u;
+        uint32_t pulse = ((uint32_t)percent * 2799u) / 100u;
         __HAL_TIM_SET_COMPARE(&s_htim1, TIM_CHANNEL_1, pulse);
     } else {
         HAL_GPIO_WritePin(TFT_BL_PORT, TFT_BL_PIN,
@@ -419,6 +431,14 @@ bool ili9341_init(void)
 void ili9341_fill(uint16_t color)
 {
     ili9341_fill_rect(0, 0, TFT_WIDTH, TFT_HEIGHT, color);
+}
+
+void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color)
+{
+    if (x >= TFT_WIDTH || y >= TFT_HEIGHT) {
+        return;
+    }
+    ili9341_fill_rect(x, y, 1, 1, color);
 }
 
 void ili9341_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t color)

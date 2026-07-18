@@ -5,6 +5,7 @@
 #include "main.h"
 
 static uint32_t s_presc = SPI_BAUDRATEPRESCALER_8; /* как в MX_SPI1_Init */
+static uint8_t  s_boost;
 
 static void spi1_set_prescaler(uint32_t presc)
 {
@@ -21,10 +22,25 @@ static void spi1_set_prescaler(uint32_t presc)
 
 void spi1_claim_w25q(void)
 {
-    spi1_set_prescaler(SPI1_PRESCALER_W25Q);
+    spi1_set_prescaler(s_boost ? SPI1_PRESCALER_W25Q_USB : SPI1_PRESCALER_W25Q);
 }
 
 void spi1_claim_mcp(void)
 {
+    if (s_boost) {
+        /* USB владеет flash — не роняем SPI до скорости MCP */
+        return;
+    }
     spi1_set_prescaler(SPI1_PRESCALER_MCP);
+}
+
+void spi1_w25q_boost(bool on)
+{
+    s_boost = on ? 1u : 0u;
+    spi1_set_prescaler(s_boost ? SPI1_PRESCALER_W25Q_USB : SPI1_PRESCALER_W25Q);
+}
+
+bool spi1_w25q_boost_active(void)
+{
+    return s_boost != 0;
 }

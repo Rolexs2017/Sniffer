@@ -29,6 +29,8 @@
 #include "mb_decode.h"
 #include "storage_log_queue.h"
 #include "w25q128.h"
+#include "watchdog.h"
+#include "scope.h"
 #include "main.h"
 #include <stdio.h>
 #include <string.h>
@@ -54,7 +56,8 @@ typedef enum {
     UI_DIAG,
     UI_SELFTEST,
     UI_LOG_LIST,
-    UI_LOG_VIEW
+    UI_LOG_VIEW,
+    UI_SCOPE
 } ui_screen_t;
 
 typedef enum {
@@ -70,11 +73,28 @@ typedef struct {
     const char *label;
 } btn_t;
 
-static const btn_t s_home_sniff = { 10,  40, 300, 32, "Сниффер" };
-static const btn_t s_home_scan  = { 10,  76, 300, 32, "Сканер" };
-static const btn_t s_home_usb   = { 10, 112, 300, 32, "USB-накопитель" };
-static const btn_t s_home_logs  = { 10, 148, 300, 32, "Логи" };
-static const btn_t s_home_set   = { 10, 184, 300, 32, "Настройки" };
+/* Главный экран:
+ * [Сниффер] [Сканер]
+ * [Осциллограф]
+ * [Логи]    [USB]
+ * [Настройки]
+ */
+static const btn_t s_home_sniff = { 10,  40, 145, 36, "Сниффер" };
+static const btn_t s_home_scan  = { 165, 40, 145, 36, "Сканер" };
+static const btn_t s_home_scope = { 10,  84, 300, 36, "Осциллограф" };
+static const btn_t s_home_logs  = { 10, 128, 145, 36, "Логи" };
+static const btn_t s_home_usb   = { 165, 128, 145, 36, "USB" };
+static const btn_t s_home_set   = { 10, 172, 300, 36, "Настройки" };
+
+/* Осциллограф: управление */
+static const btn_t s_sc_run  = { 8,   178, 58, 28, NULL };
+static const btn_t s_sc_tb_m = { 70,  178, 46, 28, "T-" };
+static const btn_t s_sc_tb_p = { 120, 178, 46, 28, "T+" };
+static const btn_t s_sc_vs_m = { 170, 178, 46, 28, "V-" };
+static const btn_t s_sc_vs_p = { 220, 178, 46, 28, "V+" };
+static const btn_t s_sc_trig = { 270, 178, 42, 28, NULL };
+static const btn_t s_sc_one  = { 8,   210, 70, 26, "1кадр" };
+static const btn_t s_sc_back = { 84,  210, 228, 26, "Назад" };
 
 static const btn_t s_set_bl_m   = { 10,  48, 70, 40, "-" };
 static const btn_t s_set_bl_p   = { 240, 48, 70, 40, "+" };
@@ -172,6 +192,8 @@ static const btn_t s_log_back = { 234, 200, 76, 32, "Назад" };
 #define LOG_VIEW_COLS   40
 #define LOG_VIEW_CHUNK  768u
 
+static uint8_t s_log_view_chunk[LOG_VIEW_CHUNK];
+
 static const char *const s_log_names[] = {
     "MBLOG.TXT",
     "UARTLOG.TXT",
@@ -200,7 +222,10 @@ static const uint32_t s_can_rates[] = { 1000000u, 500000u, 250000u, 125000u, 100
 #define CAN_RATE_COUNT (sizeof(s_can_rates) / sizeof(s_can_rates[0]))
 
 static ui_screen_t s_screen;
-static uint8_t s_home_sel; /* KEY highlight 0..4 */
+static uint8_t s_home_sel; /* KEY highlight 0..5 */
+static char s_sc_run_lbl[12];
+static char s_sc_trig_lbl[12];
+static uint32_t s_scope_last_draw_ms;
 static uint8_t s_scan_sel; /* KEY: 0=I2C 1=MB на меню сканера */
 static uint8_t s_sniff_sel; /* KEY: 0..4 CAN/UART/Modbus/I2C/OBD */
 static uint8_t s_usb_confirm; /* 0=нет 1=формат 2=очистка логов */
@@ -439,10 +464,13 @@ static void redraw_diag(void);
 static void redraw_selftest(void);
 static void redraw_log_list(void);
 static void redraw_log_view(void);
+static void redraw_scope(void);
 static void go_settings(void);
 static void go_cal(void);
 static void go_log_list(void);
 static void go_log_view(uint8_t idx);
+static void go_scope(void);
+static void leave_scope(void);
 static void leave_settings(void);
 static void settings_persist(void);
 static void settings_apply(void);
@@ -1834,6 +1862,9 @@ static void cycle_capture_filter(void)
 
 static void go_home(void)
 {
+    if (s_screen == UI_SCOPE) {
+        leave_scope();
+    }
     if (s_screen == UI_USB && usb_msc_is_active()) {
         usb_msc_stop();
     }
@@ -2070,7 +2101,6 @@ static void go_usb(void)
 
 static void log_view_load(uint32_t start)
 {
-    uint8_t chunk[LOG_VIEW_CHUNK];
     uint16_t got = 0;
     memset(s_log_view_lines, 0, sizeof(s_log_view_lines));
     s_log_view_n = 0;
@@ -2090,51 +2120,103 @@ static void log_view_load(uint32_t start)
         s_log_at_end = 1;
         return;
     }
-    if (!storage_log_read_at(s_log_view_name, start, chunk, (uint16_t)sizeof(chunk), &got) ||
-        got == 0) {
+    watchdog_kick();
+    if (!storage_log_read_at(s_log_view_name, start, s_log_view_chunk,
+                             (uint16_t)sizeof(s_log_view_chunk), &got)) {
         snprintf(s_log_view_lines[0], LOG_VIEW_COLS, "(ошибка чтения)");
+        s_log_view_n = 1;
+        s_log_at_end = 1;
+        return;
+    }
+    if (got == 0) {
+        snprintf(s_log_view_lines[0], LOG_VIEW_COLS, "(конец файла)");
         s_log_view_n = 1;
         s_log_at_end = 1;
         return;
     }
 
     uint16_t i = 0;
+    /* Выровнять на начало строки (\n или \r\n). Нет разделителя — показать сырой кусок. */
     if (start > 0u) {
-        while (i < got && chunk[i] != '\n') {
-            i++;
+        uint16_t j = 0;
+        while (j < got && s_log_view_chunk[j] != '\n' && s_log_view_chunk[j] != '\r') {
+            j++;
         }
-        if (i < got) {
-            i++;
+        if (j < got) {
+            if (s_log_view_chunk[j] == '\r') {
+                j++;
+            }
+            if (j < got && s_log_view_chunk[j] == '\n') {
+                j++;
+            }
+            i = j;
+            s_log_view_off = start + i;
+        } else {
+            i = 0;
+            s_log_view_off = start;
         }
-        s_log_view_off = start + i;
     }
 
     while (s_log_view_n < LOG_VIEW_LINES && i < got) {
+        /* Пустые строки (\r\n\r\n в сэмплах) не занимают ряды экрана */
+        while (i < got &&
+               (s_log_view_chunk[i] == '\r' || s_log_view_chunk[i] == '\n')) {
+            i++;
+        }
+        if (i >= got) {
+            break;
+        }
+
         uint8_t col = 0;
         while (i < got && col + 1u < LOG_VIEW_COLS) {
-            if (chunk[i] == '\n' || chunk[i] == '\r') {
+            uint8_t b = s_log_view_chunk[i];
+            if (b == '\n' || b == '\r') {
                 break;
             }
-            char c = (char)chunk[i];
-            if ((uint8_t)c < 0x20u) {
+            char c = (char)b;
+            if (b < 0x20u || b == 0x7Fu) {
                 c = '.';
             }
             s_log_view_lines[s_log_view_n][col++] = c;
             i++;
         }
         s_log_view_lines[s_log_view_n][col] = '\0';
-        s_log_view_n++;
+        if (col > 0u) {
+            s_log_view_n++;
+        }
 
-        /* Конец логической строки — съесть CR/LF; иначе перенос на след. ряд. */
-        if (i < got && (chunk[i] == '\r' || chunk[i] == '\n')) {
-            if (chunk[i] == '\r') {
+        if (i < got && (s_log_view_chunk[i] == '\r' || s_log_view_chunk[i] == '\n')) {
+            if (s_log_view_chunk[i] == '\r') {
                 i++;
             }
-            if (i < got && chunk[i] == '\n') {
+            if (i < got && s_log_view_chunk[i] == '\n') {
                 i++;
             }
+        } else if (i < got && col + 1u >= LOG_VIEW_COLS) {
+            /* Перенос длинной строки — следующий ряд без сдвига i уже на месте */
         }
         s_log_view_next = start + i;
+    }
+
+    if (s_log_view_n == 0u) {
+        /* Кусок без печатных символов — показать как есть по ширине */
+        i = 0;
+        while (s_log_view_n < LOG_VIEW_LINES && i < got) {
+            uint8_t col = 0;
+            while (i < got && col + 1u < LOG_VIEW_COLS) {
+                uint8_t b = s_log_view_chunk[i++];
+                char c = (char)b;
+                if (b == '\r' || b == '\n') {
+                    c = ' ';
+                } else if (b < 0x20u || b >= 0x7Fu) {
+                    c = '.';
+                }
+                s_log_view_lines[s_log_view_n][col++] = c;
+            }
+            s_log_view_lines[s_log_view_n][col] = '\0';
+            s_log_view_n++;
+            s_log_view_next = start + i;
+        }
     }
 
     if (s_log_view_next >= s_log_view_size ||
@@ -2149,16 +2231,21 @@ static void log_view_goto_end(void)
         log_view_load(0);
         return;
     }
-    uint32_t start = (s_log_view_size > 700u) ? (s_log_view_size - 700u) : 0u;
-    for (uint8_t guard = 0; guard < 40u; guard++) {
-        log_view_load(start);
-        if (s_log_at_end) {
-            break;
+    uint32_t start = (s_log_view_size > 800u) ? (s_log_view_size - 800u) : 0u;
+    log_view_load(start);
+    /* Если хвост «пустой» (паддинг/без текста) — показать начало файла */
+    if (s_log_view_n == 0u ||
+        (s_log_view_n == 1u && s_log_view_lines[0][0] == '(')) {
+        log_view_load(0);
+        return;
+    }
+    if (!s_log_at_end && s_log_view_next > start &&
+        s_log_view_next < s_log_view_size) {
+        watchdog_kick();
+        log_view_load(s_log_view_next);
+        if (s_log_view_n == 0u) {
+            log_view_load(start);
         }
-        if (s_log_view_next <= start) {
-            break;
-        }
-        start = s_log_view_next;
     }
 }
 
@@ -2178,7 +2265,8 @@ static void log_view_page_up(void)
     uint32_t target = s_log_view_off;
     uint32_t start = (target > 700u) ? (target - 700u) : 0u;
     uint32_t best = start;
-    for (uint8_t guard = 0; guard < 40u; guard++) {
+    for (uint8_t guard = 0; guard < 24u; guard++) {
+        watchdog_kick();
         log_view_load(start);
         if (s_log_view_next >= target || s_log_at_end) {
             break;
@@ -2194,17 +2282,18 @@ static void log_view_page_up(void)
 
 static void log_view_prev_session(void)
 {
-    uint8_t chunk[LOG_VIEW_CHUNK];
     uint16_t got;
     uint32_t pos = s_log_view_off;
     while (pos > 0u) {
         uint32_t start = pos > LOG_VIEW_CHUNK ? pos - LOG_VIEW_CHUNK : 0u;
         got = 0;
-        if (!storage_log_read_at(s_log_view_name, start, chunk, (uint16_t)sizeof(chunk), &got)) {
+        watchdog_kick();
+        if (!storage_log_read_at(s_log_view_name, start, s_log_view_chunk,
+                                 (uint16_t)sizeof(s_log_view_chunk), &got)) {
             break;
         }
         for (int32_t i = (int32_t)got - 10; i >= 0; i--) {
-            if (memcmp(&chunk[i], "# SESSION", 9u) == 0) {
+            if (memcmp(&s_log_view_chunk[i], "# SESSION", 9u) == 0) {
                 log_view_load(start + (uint32_t)i);
                 return;
             }
@@ -2320,11 +2409,14 @@ static void redraw_log_view(void)
     draw_header(s_log_view_name);
     ili9341_fill_rect(8, 40, 304, (uint16_t)(LOG_VIEW_LINES * 15u), COLOR_BLACK);
     for (uint8_t i = 0; i < s_log_view_n; i++) {
+        if (s_log_view_lines[i][0] == '\0') {
+            continue;
+        }
         ili9341_draw_str(8, (uint16_t)(40u + i * 15u), s_log_view_lines[i],
-                         COLOR_CYAN, COLOR_BLACK, 1);
+                         COLOR_WHITE, COLOR_BLACK, 1);
     }
     if (s_log_view_n == 0) {
-        ili9341_draw_str(8, 40, "(нет данных)", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 40, "(нет данных)", COLOR_YELLOW, COLOR_BLACK, 1);
     }
     {
         char meta[40];
@@ -2364,7 +2456,8 @@ static void go_log_view(uint8_t idx)
         s_log_view_size = 0;
     }
     s_screen = UI_LOG_VIEW;
-    log_view_goto_end();
+    /* Открывать с начала — хвост по кнопке «Кон» */
+    log_view_load(0);
     redraw_log_view();
 }
 
@@ -2732,9 +2825,109 @@ static void redraw_home(void)
     draw_header("СНИФФЕР F411");
     draw_button(&s_home_sniff, (s_home_sel == 0) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_home_scan,  (s_home_sel == 1) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
-    draw_button(&s_home_usb,   (s_home_sel == 2) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_home_scope, (s_home_sel == 2) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_home_logs,  (s_home_sel == 3) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
-    draw_button(&s_home_set,   (s_home_sel == 4) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_home_usb,   (s_home_sel == 4) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_home_set,   (s_home_sel == 5) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+}
+
+#define SCOPE_PLOT_X  8u
+#define SCOPE_PLOT_Y  40u
+#define SCOPE_PLOT_H  118u
+
+static void scope_draw_wave(void)
+{
+    uint16_t frame[SCOPE_PLOT_W];
+    (void)scope_take_frame(frame);
+
+    ili9341_fill_rect(SCOPE_PLOT_X, SCOPE_PLOT_Y, SCOPE_PLOT_W, SCOPE_PLOT_H, COLOR_BLACK);
+    /* сетка 10×4 */
+    for (uint8_t i = 0; i <= 10u; i++) {
+        uint16_t x = (uint16_t)(SCOPE_PLOT_X + ((uint32_t)SCOPE_PLOT_W * i) / 10u);
+        ili9341_fill_rect(x, SCOPE_PLOT_Y, 1, SCOPE_PLOT_H, COLOR_DKGRAY);
+    }
+    for (uint8_t i = 0; i <= 4u; i++) {
+        uint16_t y = (uint16_t)(SCOPE_PLOT_Y + ((uint32_t)SCOPE_PLOT_H * i) / 4u);
+        ili9341_fill_rect(SCOPE_PLOT_X, y, SCOPE_PLOT_W, 1, COLOR_DKGRAY);
+    }
+
+    uint16_t prev = (uint16_t)(SCOPE_PLOT_Y + scope_map_y(frame[0], SCOPE_PLOT_H));
+    for (uint16_t i = 1; i < SCOPE_PLOT_W; i++) {
+        uint16_t y = (uint16_t)(SCOPE_PLOT_Y + scope_map_y(frame[i], SCOPE_PLOT_H));
+        uint16_t x = (uint16_t)(SCOPE_PLOT_X + i);
+        uint16_t y0 = (prev < y) ? prev : y;
+        uint16_t h = (uint16_t)((prev > y ? prev - y : y - prev) + 1u);
+        ili9341_fill_rect(x, y0, 1, h, COLOR_GREEN);
+        prev = y;
+    }
+}
+
+static void scope_draw_info(void)
+{
+    char line[48];
+    ili9341_fill_rect(8, 160, 304, 14, COLOR_BLACK);
+    snprintf(line, sizeof(line), "%s %s %s Vpp=%umV",
+             scope_timebase_label(), scope_vscale_label(), scope_trig_label(),
+             (unsigned)scope_vpp_mv());
+    ili9341_draw_str(8, 160, line, COLOR_CYAN, COLOR_BLACK, 1);
+    {
+        uint32_t f = scope_est_freq_hz();
+        uint32_t fs = scope_sample_rate_hz();
+        if (f > 0u) {
+            snprintf(line, sizeof(line), "f~%luHz fs=%lu",
+                     (unsigned long)f, (unsigned long)fs);
+        } else {
+            snprintf(line, sizeof(line), "fs=%luHz PA2 0..3.3V",
+                     (unsigned long)fs);
+        }
+        ili9341_draw_str(8, 168, line, COLOR_GRAY, COLOR_BLACK, 1);
+    }
+}
+
+static void scope_draw_controls(void)
+{
+    snprintf(s_sc_run_lbl, sizeof(s_sc_run_lbl), "%s",
+             scope_is_run() ? "Стоп" : "Пуск");
+    snprintf(s_sc_trig_lbl, sizeof(s_sc_trig_lbl), "%s", scope_trig_label());
+    draw_mb_setting_btn(&s_sc_run, s_sc_run_lbl,
+                        scope_is_run() ? COLOR_RED : COLOR_GREEN);
+    draw_button(&s_sc_tb_m, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_sc_tb_p, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_sc_vs_m, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_sc_vs_p, COLOR_BLUE, COLOR_WHITE);
+    draw_mb_setting_btn(&s_sc_trig, s_sc_trig_lbl, COLOR_ORANGE);
+    draw_button(&s_sc_one, COLOR_DKGRAY, COLOR_WHITE);
+    draw_button(&s_sc_back, COLOR_RED, COLOR_WHITE);
+}
+
+static void redraw_scope(void)
+{
+    ili9341_fill(COLOR_BLACK);
+    draw_header("Осциллограф PA2");
+    scope_draw_wave();
+    scope_draw_info();
+    scope_draw_controls();
+    set_status(scope_is_run() ? "PA10→PA2 тест 30кГц" : "STOP");
+    s_scope_last_draw_ms = HAL_GetTick();
+}
+
+static void leave_scope(void)
+{
+    scope_stop();
+}
+
+static void go_scope(void)
+{
+    sniff_ui_stop_all();
+    if (usb_msc_is_active()) {
+        usb_msc_stop();
+    }
+    if (!scope_start()) {
+        set_status("ADC init fail");
+        return;
+    }
+    s_screen = UI_SCOPE;
+    redraw_scope();
 }
 
 static void redraw_sniff_menu(void)
@@ -3531,12 +3724,18 @@ static void handle_key(void)
                 } else if (s_home_sel == 1) {
                     go_scan_menu();
                 } else if (s_home_sel == 2) {
-                    go_usb();
+                    go_scope();
                 } else if (s_home_sel == 3) {
                     go_log_list();
+                } else if (s_home_sel == 4) {
+                    go_usb();
                 } else {
                     go_settings();
                 }
+            } else if (s_screen == UI_SCOPE) {
+                scope_run_toggle();
+                scope_draw_controls();
+                set_status(scope_is_run() ? "RUN" : "STOP");
             } else if (s_screen == UI_LOG_LIST) {
                 go_log_view(s_log_list_sel);
             } else if (s_screen == UI_LOG_VIEW) {
@@ -3593,9 +3792,12 @@ static void handle_key(void)
             }
         } else if (held >= 800) {
             if (s_screen == UI_HOME) {
-                s_home_sel = (uint8_t)((s_home_sel + 1u) % 5u);
+                s_home_sel = (uint8_t)((s_home_sel + 1u) % 6u);
                 redraw_home();
                 led_blink(3);
+            } else if (s_screen == UI_SCOPE) {
+                go_home();
+                led_blink(2);
             } else if (s_screen == UI_LOG_LIST) {
                 log_list_step(1);
                 led_blink(3);
@@ -3652,15 +3854,56 @@ static void handle_touch(uint16_t x, uint16_t y)
         } else if (hit(&s_home_scan, x, y)) {
             s_home_sel = 1;
             go_scan_menu();
-        } else if (hit(&s_home_usb, x, y)) {
+        } else if (hit(&s_home_scope, x, y)) {
             s_home_sel = 2;
-            go_usb();
+            go_scope();
         } else if (hit(&s_home_logs, x, y)) {
             s_home_sel = 3;
             go_log_list();
-        } else if (hit(&s_home_set, x, y)) {
+        } else if (hit(&s_home_usb, x, y)) {
             s_home_sel = 4;
+            go_usb();
+        } else if (hit(&s_home_set, x, y)) {
+            s_home_sel = 5;
             go_settings();
+        }
+        return;
+    }
+
+    if (s_screen == UI_SCOPE) {
+        if (hit(&s_sc_back, x, y)) {
+            go_home();
+        } else if (hit(&s_sc_run, x, y)) {
+            scope_run_toggle();
+            scope_draw_controls();
+            set_status(scope_is_run() ? "RUN" : "STOP");
+        } else if (hit(&s_sc_tb_m, x, y)) {
+            scope_timebase_step(-1);
+            scope_draw_info();
+            set_status(scope_timebase_label());
+        } else if (hit(&s_sc_tb_p, x, y)) {
+            scope_timebase_step(1);
+            scope_draw_info();
+            set_status(scope_timebase_label());
+        } else if (hit(&s_sc_vs_m, x, y)) {
+            scope_vscale_step(-1);
+            scope_draw_wave();
+            scope_draw_info();
+            set_status(scope_vscale_label());
+        } else if (hit(&s_sc_vs_p, x, y)) {
+            scope_vscale_step(1);
+            scope_draw_wave();
+            scope_draw_info();
+            set_status(scope_vscale_label());
+        } else if (hit(&s_sc_trig, x, y)) {
+            scope_trig_step();
+            scope_draw_controls();
+            scope_draw_info();
+            set_status(scope_trig_label());
+        } else if (hit(&s_sc_one, x, y)) {
+            scope_single();
+            scope_draw_controls();
+            set_status("1 кадр");
         }
         return;
     }
@@ -4141,6 +4384,15 @@ bool ui_init(void)
 void ui_poll(void)
 {
     uint32_t now = HAL_GetTick();
+
+    if (s_screen == UI_SCOPE) {
+        scope_poll();
+        if (now - s_scope_last_draw_ms >= 80u) {
+            s_scope_last_draw_ms = now;
+            scope_draw_wave();
+            scope_draw_info();
+        }
+    }
 
     if (s_screen == UI_USB) {
         usb_msc_poll();
