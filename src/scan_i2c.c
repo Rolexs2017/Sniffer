@@ -3,6 +3,7 @@
  */
 #include "scan_i2c.h"
 #include "sniff_i2c.h"
+#include "sniff_app.h"
 #include "sniffer_config.h"
 #include "watchdog.h"
 
@@ -45,7 +46,7 @@ static bool i2c_hw_init(void)
     hi2c_scan.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
     if (HAL_I2C_Init(&hi2c_scan) != HAL_OK) {
         sniff_i2c_pins_to_exti();
-        sniff_i2c_enable(true);
+        sniff_i2c_enable((sniff_app_channels() & SNIFF_CH_I2C) != 0);
         return false;
     }
     return true;
@@ -55,7 +56,8 @@ static void i2c_hw_restore(void)
 {
     i2c_hw_deinit();
     sniff_i2c_pins_to_exti();
-    sniff_i2c_enable(true);
+    /* не шумить EXTI, если I2C-канал выключен */
+    sniff_i2c_enable((sniff_app_channels() & SNIFF_CH_I2C) != 0);
 }
 
 bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, uint8_t max_found)

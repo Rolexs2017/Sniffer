@@ -6,6 +6,7 @@
 #include "storage_log_queue.h"
 #include "storage_owner.h"
 #include "w25q128.h"
+#include "watchdog.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -503,6 +504,23 @@ bool storage_log_clear_all(void)
         }
     }
     return storage_msc_sync();
+}
+
+bool storage_log_seed_empty(void)
+{
+    if (s_log.open) {
+        (void)storage_log_end();
+    }
+    for (unsigned i = 0; i < sizeof(s_log_bases) / sizeof(s_log_bases[0]); i++) {
+        watchdog_kick();
+        if (!storage_log_begin(s_log_bases[i])) {
+            return false;
+        }
+        if (!storage_log_end()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool storage_log_begin(const char *name_8_3)

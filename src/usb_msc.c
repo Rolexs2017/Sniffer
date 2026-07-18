@@ -225,6 +225,12 @@ bool usb_msc_format_disk(void)
     }
     bool ok = storage_msc_format();
     storage_owner_release(STORAGE_OWNER_FORMAT);
+    if (ok) {
+        /* Пустые LOG/MAP в корне тома — видны в UI и на ПК */
+        if (!storage_log_seed_empty()) {
+            ok = false;
+        }
+    }
     if (was_active) {
         if (!storage_owner_acquire(STORAGE_OWNER_USB)) {
             return false;

@@ -47,6 +47,8 @@ const char *storage_log_last_error(void);
 bool     storage_log_delete(const char *name_8_3);
 /** Удалить все лог-файлы протоколов (и старые архивы ротации, если есть). */
 bool     storage_log_clear_all(void);
+/** Создать пустые файлы всех логов и карт (после format). */
+bool     storage_log_seed_empty(void);
 /** Размер файла 8.3 (0 и false — нет файла). */
 bool     storage_log_stat(const char *name_8_3, uint32_t *size_out);
 /** Чтение куска файла с offset (не трогает открытый append-лог другого файла). */

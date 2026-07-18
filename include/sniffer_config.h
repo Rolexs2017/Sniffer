@@ -24,8 +24,8 @@ extern "C" {
 #define SNIFF_CH_RS485   (1u << 4)
 
 #ifndef SNIFF_DEFAULT_CHANNELS
-/* CAN выкл. по умолчанию, пока не подключён MCP2515 */
-#define SNIFF_DEFAULT_CHANNELS  (SNIFF_CH_USART | SNIFF_CH_RS485)
+/* 0 = в простое ничего не слушаем; активен только выбранный протокол */
+#define SNIFF_DEFAULT_CHANNELS  0u
 #endif
 
 #ifndef SNIFF_USART_BAUD

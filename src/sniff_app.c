@@ -251,6 +251,7 @@ uint8_t sniff_app_channels(void)
 
 void sniff_app_set_channels(uint8_t channels)
 {
+    uint8_t prev = s_channels;
     s_channels = channels;
     if ((s_channels & SNIFF_CH_CAN) != 0) {
         (void)sniff_can_init(s_can_bitrate);
@@ -267,6 +268,14 @@ void sniff_app_set_channels(uint8_t channels)
         (void)sniff_i2c_init();
     }
     apply_channels();
+
+    /* Выключенные UART — остановить IT, чтобы не крутились в фоне */
+    if ((prev & SNIFF_CH_USART) && !(s_channels & SNIFF_CH_USART)) {
+        (void)HAL_UART_AbortReceive_IT(&huart2);
+    }
+    if ((prev & SNIFF_CH_RS485) && !(s_channels & SNIFF_CH_RS485) && !s_rs485_paused) {
+        (void)HAL_UART_AbortReceive_IT(&huart6);
+    }
     if (!s_rs485_paused) {
         uart_start_it();
     }

@@ -263,7 +263,6 @@ static uint8_t s_mb_baud_idx;
 static uint8_t s_mb_fmt_idx;
 static uint8_t s_mb_running;
 static uint8_t s_mb_paused;
-static uint8_t s_mb_channels_saved;
 static uint16_t s_mb_frame_count;
 static auto_baud_t s_mb_auto;
 
@@ -271,7 +270,6 @@ static uint8_t s_ua_baud_idx;
 static uint8_t s_ua_fmt_idx;
 static uint8_t s_ua_running;
 static uint8_t s_ua_paused;
-static uint8_t s_ua_channels_saved;
 static uint16_t s_ua_frame_count;
 static auto_baud_t s_ua_auto;
 static char s_ua_baud_lbl[28];
@@ -283,7 +281,6 @@ static uint8_t s_i2_filter;   /* 0=все 1=W 2=R */
 static uint8_t s_i2_adr_fmt;  /* 0=HEX 1=DEC */
 static uint8_t s_i2_running;
 static uint8_t s_i2_paused;
-static uint8_t s_i2_channels_saved;
 static uint16_t s_i2_frame_count;
 static char s_i2_filt_lbl[20];
 static char s_i2_adr_lbl[16];
@@ -294,7 +291,6 @@ static uint8_t s_can_rate_idx;
 static uint8_t s_can_filt; /* 0=все 1=STD 2=EXT */
 static uint8_t s_can_running;
 static uint8_t s_can_paused;
-static uint8_t s_can_channels_saved;
 static uint16_t s_can_frame_count;
 static char s_can_rate_lbl[24];
 static char s_can_filt_lbl[16];
@@ -305,7 +301,6 @@ static uint8_t s_obd_rate_idx;
 static uint8_t s_obd_filt; /* 0=OBD IDs 1=все */
 static uint8_t s_obd_running;
 static uint8_t s_obd_paused;
-static uint8_t s_obd_channels_saved;
 static uint16_t s_obd_frame_count;
 static char s_obd_rate_lbl[24];
 static char s_obd_filt_lbl[16];
@@ -456,6 +451,27 @@ static void ua_sniff_stop(void);
 static void i2_sniff_stop(void);
 static void can_sniff_stop(void);
 static void obd_sniff_stop(void);
+
+/** Остановить любой активный sniff — одновременно только один протокол. */
+static void sniff_ui_stop_all(void)
+{
+    if (s_mb_running) {
+        mb_sniff_stop();
+    }
+    if (s_ua_running) {
+        ua_sniff_stop();
+    }
+    if (s_i2_running) {
+        i2_sniff_stop();
+    }
+    if (s_can_running) {
+        can_sniff_stop();
+    }
+    if (s_obd_running) {
+        obd_sniff_stop();
+    }
+    sniff_app_set_channels(0);
+}
 
 static uint8_t baud_index_of(uint32_t baud)
 {
@@ -776,7 +792,7 @@ static void mb_sniff_stop(void)
     s_mb_paused = 0;
     sniff_rs485_set_frame_hook(NULL);
     (void)storage_log_end();
-    sniff_app_set_channels(s_mb_channels_saved ? s_mb_channels_saved : SNIFF_DEFAULT_CHANNELS);
+    sniff_app_set_channels(0);
     update_mb_labels();
     if (s_screen == UI_SCAN_MB_MAP) {
         redraw_scan_map(false);
@@ -793,9 +809,6 @@ static void mb_sniff_start(void)
     }
     apply_mb_settings();
     mb_rtu_reset();
-    if (!s_mb_running) {
-        s_mb_channels_saved = sniff_app_channels();
-    }
     update_mb_labels();
     {
         char p[56];
@@ -810,6 +823,7 @@ static void mb_sniff_start(void)
             set_status("сначала выйди из USB");
             return;
         }
+        sniff_ui_stop_all();
         if (!ui_session_begin("MBLOG.TXT", "Modbus", p)) {
             cap_session_begin();
             {
@@ -836,10 +850,18 @@ static void mb_sniff_toggle(void)
             set_status("остановлено");
         }
     } else {
+        char err_keep[96];
+        err_keep[0] = 0;
         mb_log_clear();
         mb_sniff_start();
+        if (!s_mb_running) {
+            snprintf(err_keep, sizeof(err_keep), "%s", s_status);
+        }
         if (s_screen == UI_SNIFF_MB) {
             redraw_sniff_mb();
+            if (err_keep[0]) {
+                set_status(err_keep);
+            }
         }
     }
 }
@@ -967,7 +989,7 @@ static void ua_sniff_stop(void)
     s_ua_paused = 0;
     sniff_usart_set_frame_hook(NULL);
     (void)storage_log_end();
-    sniff_app_set_channels(s_ua_channels_saved ? s_ua_channels_saved : SNIFF_DEFAULT_CHANNELS);
+    sniff_app_set_channels(0);
     update_ua_labels();
 }
 
@@ -979,13 +1001,15 @@ static void ua_sniff_start(void)
         s_ua_auto.since_ms = HAL_GetTick();
     }
     apply_ua_settings();
-    if (!s_ua_running) {
-        s_ua_channels_saved = sniff_app_channels();
-    }
     update_ua_labels();
     {
         char p[48];
         snprintf(p, sizeof(p), "%s %s", s_ua_baud_lbl, s_ua_fmt_lbl);
+        if (usb_msc_is_active()) {
+            set_status("сначала выйди из USB");
+            return;
+        }
+        sniff_ui_stop_all();
         if (!ui_session_begin("UARTLOG.TXT", "UART", p)) {
             set_status("ошибка файла лога");
             return;
@@ -1008,10 +1032,18 @@ static void ua_sniff_toggle(void)
             set_status("остановлено");
         }
     } else {
+        char err_keep[96];
+        err_keep[0] = 0;
         ua_log_clear();
         ua_sniff_start();
+        if (!s_ua_running) {
+            snprintf(err_keep, sizeof(err_keep), "%s", s_status);
+        }
         if (s_screen == UI_SNIFF_UART) {
             redraw_sniff_uart();
+            if (err_keep[0]) {
+                set_status(err_keep);
+            }
         }
     }
 }
@@ -1155,7 +1187,7 @@ static void i2_sniff_stop(void)
     s_i2_paused = 0;
     sniff_i2c_set_frame_hook(NULL);
     (void)storage_log_end();
-    sniff_app_set_channels(s_i2_channels_saved ? s_i2_channels_saved : SNIFF_DEFAULT_CHANNELS);
+    sniff_app_set_channels(0);
     update_i2_labels();
     if (s_screen == UI_SCAN_I2C_MAP) {
         redraw_scan_map(true);
@@ -1166,9 +1198,6 @@ static void i2_sniff_stop(void)
 static void i2_sniff_start(void)
 {
     settings_apply();
-    if (!s_i2_running) {
-        s_i2_channels_saved = sniff_app_channels();
-    }
     update_i2_labels();
     {
         char p[48];
@@ -1182,6 +1211,7 @@ static void i2_sniff_start(void)
             set_status("сначала выйди из USB");
             return;
         }
+        sniff_ui_stop_all();
         if (!ui_session_begin("I2CLOG.TXT", "I2C", p)) {
             /* Живой экран без файла — опрос шины не нужен для старта */
             cap_session_begin();
@@ -1211,10 +1241,18 @@ static void i2_sniff_toggle(void)
             set_status("остановлено");
         }
     } else {
+        char err_keep[96];
+        err_keep[0] = 0;
         i2_log_clear();
         i2_sniff_start();
+        if (!s_i2_running) {
+            snprintf(err_keep, sizeof(err_keep), "%s", s_status);
+        }
         if (s_screen == UI_SNIFF_I2C) {
             redraw_sniff_i2c();
+            if (err_keep[0]) {
+                set_status(err_keep);
+            }
         }
     }
 }
@@ -1356,7 +1394,7 @@ static void can_sniff_stop(void)
     s_can_paused = 0;
     sniff_can_set_frame_hook(NULL);
     (void)storage_log_end();
-    sniff_app_set_channels(s_can_channels_saved ? s_can_channels_saved : SNIFF_DEFAULT_CHANNELS);
+    sniff_app_set_channels(0);
     update_can_labels();
 }
 
@@ -1368,9 +1406,11 @@ static void can_sniff_start(void)
         set_status("нет MCP2515");
         return;
     }
-    if (!s_can_running) {
-        s_can_channels_saved = sniff_app_channels();
+    if (usb_msc_is_active()) {
+        set_status("сначала выйди из USB");
+        return;
     }
+    sniff_ui_stop_all();
     update_can_labels();
     {
         char p[40];
@@ -1397,10 +1437,18 @@ static void can_sniff_toggle(void)
             set_status("остановлено");
         }
     } else {
+        char err_keep[96];
+        err_keep[0] = 0;
         can_log_clear();
         can_sniff_start();
+        if (!s_can_running) {
+            snprintf(err_keep, sizeof(err_keep), "%s", s_status);
+        }
         if (s_screen == UI_SNIFF_CAN) {
             redraw_sniff_can();
+            if (err_keep[0]) {
+                set_status(err_keep);
+            }
         }
     }
 }
@@ -1629,7 +1677,7 @@ static void obd_sniff_stop(void)
     s_obd_paused = 0;
     sniff_can_set_frame_hook(NULL);
     (void)storage_log_end();
-    sniff_app_set_channels(s_obd_channels_saved ? s_obd_channels_saved : SNIFF_DEFAULT_CHANNELS);
+    sniff_app_set_channels(0);
     update_obd_labels();
 }
 
@@ -1641,9 +1689,11 @@ static void obd_sniff_start(void)
         set_status("нет MCP2515");
         return;
     }
-    if (!s_obd_running) {
-        s_obd_channels_saved = sniff_app_channels();
+    if (usb_msc_is_active()) {
+        set_status("сначала выйди из USB");
+        return;
     }
+    sniff_ui_stop_all();
     update_obd_labels();
     {
         char p[40];
@@ -1671,10 +1721,18 @@ static void obd_sniff_toggle(void)
             set_status("остановлено");
         }
     } else {
+        char err_keep[96];
+        err_keep[0] = 0;
         obd_log_clear();
         obd_sniff_start();
+        if (!s_obd_running) {
+            snprintf(err_keep, sizeof(err_keep), "%s", s_status);
+        }
         if (s_screen == UI_SNIFF_OBD) {
             redraw_sniff_obd();
+            if (err_keep[0]) {
+                set_status(err_keep);
+            }
         }
     }
 }
@@ -1779,60 +1837,14 @@ static void go_home(void)
     if (s_screen == UI_USB && usb_msc_is_active()) {
         usb_msc_stop();
     }
-    if (s_screen == UI_SNIFF_MB) {
-        mb_sniff_stop();
-    }
-    if (s_screen == UI_SNIFF_UART) {
-        ua_sniff_stop();
-    }
-    if (s_screen == UI_SNIFF_I2C) {
-        i2_sniff_stop();
-    }
-    if (s_screen == UI_SNIFF_CAN) {
-        can_sniff_stop();
-    }
-    if (s_screen == UI_SNIFF_OBD) {
-        obd_sniff_stop();
-    }
-    if (s_screen == UI_SCAN_I2C_MAP || s_screen == UI_SCAN_I2C_LIST ||
-        s_screen == UI_SCAN_I2C) {
-        if (s_i2_running) {
-            s_screen = UI_HOME; /* чтобы stop не перерисовывал карту */
-            i2_sniff_stop();
-            redraw_home();
-            return;
-        }
-    }
-    if (s_screen == UI_SCAN_MB_MAP || s_screen == UI_SCAN_MB_LIST ||
-        s_screen == UI_SCAN_MB) {
-        if (s_mb_running) {
-            s_screen = UI_HOME;
-            mb_sniff_stop();
-            redraw_home();
-            return;
-        }
-    }
-    s_screen = UI_HOME;
+    s_screen = UI_HOME; /* до stop_all — иначе map перерисуется */
+    sniff_ui_stop_all();
     redraw_home();
 }
 
 static void go_sniff_menu(void)
 {
-    if (s_screen == UI_SNIFF_MB) {
-        mb_sniff_stop();
-    }
-    if (s_screen == UI_SNIFF_UART) {
-        ua_sniff_stop();
-    }
-    if (s_screen == UI_SNIFF_I2C) {
-        i2_sniff_stop();
-    }
-    if (s_screen == UI_SNIFF_CAN) {
-        can_sniff_stop();
-    }
-    if (s_screen == UI_SNIFF_OBD) {
-        obd_sniff_stop();
-    }
+    sniff_ui_stop_all();
     s_screen = UI_SNIFF_MENU;
     redraw_sniff_menu();
 }
@@ -2023,10 +2035,9 @@ static void map_sniff_toggle(bool i2c)
         cap_disarm();
         redraw_scan_map(true);
         if (s_i2_running) {
-            set_status(storage_log_is_open() ? "sniff → I2CLOG" : storage_log_last_error());
-        } else {
-            set_status("ошибка старта sniff");
+            set_status(storage_log_is_open() ? "sniff → I2CLOG" : "sniff live");
         }
+        /* иначе оставляем статус из i2_sniff_start (USB / ошибка файла) */
     } else {
         if (s_mb_running) {
             mb_sniff_stop();
@@ -2038,9 +2049,7 @@ static void map_sniff_toggle(bool i2c)
         cap_disarm();
         redraw_scan_map(false);
         if (s_mb_running) {
-            set_status(storage_log_is_open() ? "sniff → MBLOG" : storage_log_last_error());
-        } else {
-            set_status("ошибка старта sniff");
+            set_status(storage_log_is_open() ? "sniff → MBLOG" : "sniff live");
         }
     }
 }
@@ -2227,7 +2236,7 @@ static void log_list_format_row(uint8_t slot, uint8_t idx)
     if (slot >= 5u || idx >= (uint8_t)LOG_FILE_COUNT) {
         return;
     }
-    if (s_log_exist_cache[idx] && s_log_size_cache[idx] > 0u) {
+    if (s_log_exist_cache[idx]) {
         uint32_t sz = s_log_size_cache[idx];
         if (sz >= 1024u) {
             snprintf(s_log_item_lbl[slot], sizeof(s_log_item_lbl[slot]),
@@ -2395,7 +2404,7 @@ static void do_usb_format(void)
     bool ok = usb_msc_format_disk();
     s_usb_confirm = 0;
     redraw_usb();
-    set_status(ok ? "Формат OK — переподключите USB" : "Ошибка формата");
+    set_status(ok ? "Формат OK, логи созданы" : "Ошибка формата");
     led_blink(ok ? 2 : 4);
 }
 
@@ -3613,10 +3622,16 @@ static void handle_key(void)
             } else if (s_screen == UI_SCAN_I2C || s_screen == UI_SCAN_MB) {
                 go_scan_menu();
                 led_blink(2);
-            } else if (s_screen == UI_SCAN_I2C_LIST || s_screen == UI_SCAN_I2C_MAP) {
+            } else if (s_screen == UI_SCAN_I2C_MAP) {
+                go_scan_i2c_list(); /* stop sniff, как тач «Список» */
+                led_blink(2);
+            } else if (s_screen == UI_SCAN_I2C_LIST) {
                 go_scan_i2c();
                 led_blink(2);
-            } else if (s_screen == UI_SCAN_MB_LIST || s_screen == UI_SCAN_MB_MAP) {
+            } else if (s_screen == UI_SCAN_MB_MAP) {
+                go_scan_mb_list();
+                led_blink(2);
+            } else if (s_screen == UI_SCAN_MB_LIST) {
                 go_scan_mb();
                 led_blink(2);
             } else {
@@ -4077,31 +4092,26 @@ bool ui_init(void)
     s_mb_fmt_idx = (uint8_t)SNIFF_UART_8N1;
     s_mb_running = 0;
     s_mb_paused = 0;
-    s_mb_channels_saved = 0;
     mb_log_clear();
     s_ua_baud_idx = baud_index_of(SNIFF_USART_BAUD);
     s_ua_fmt_idx = (uint8_t)SNIFF_UART_8N1;
     s_ua_running = 0;
     s_ua_paused = 0;
-    s_ua_channels_saved = 0;
     ua_log_clear();
     s_i2_filter = 0;
     s_i2_adr_fmt = 0;
     s_i2_running = 0;
     s_i2_paused = 0;
-    s_i2_channels_saved = 0;
     i2_log_clear();
     s_can_rate_idx = can_rate_index_of(SNIFF_CAN_BITRATE);
     s_can_filt = 0;
     s_can_running = 0;
     s_can_paused = 0;
-    s_can_channels_saved = 0;
     can_log_clear();
     s_obd_rate_idx = 1; /* 500k */
     s_obd_filt = 0;
     s_obd_running = 0;
     s_obd_paused = 0;
-    s_obd_channels_saved = 0;
     obd_log_clear();
     s_last_touch_ms = 0;
     s_last_status_ms = 0;

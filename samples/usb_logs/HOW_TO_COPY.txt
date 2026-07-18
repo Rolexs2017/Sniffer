@@ -1,4 +1,9 @@
-Sample logs for LCD viewer (8.3 names as in firmware).
+﻿Sample logs for LCD viewer (8.3 names as in firmware).
+Each *LOG.TXT is ~200 KB (padded with repeating frames + # MARK blocks).
+
+Also in this folder:
+  MANUAL.TXT      - operator manual (RU)
+  HOW_TO_COPY.txt - this file
 
 Copy INTO the ROOT of USB volume "SNIFFER" (not a subfolder):
   MBLOG.TXT
@@ -8,8 +13,9 @@ Copy INTO the ROOT of USB volume "SNIFFER" (not a subfolder):
   OBDLOG.TXT
   I2CMAP.TXT
   MBMAP.TXT
+  MANUAL.TXT      (optional, for PC; not shown in device Logs menu)
 
-One sniff log per protocol (up to 1 MB). Map dumps append after register scans.
+One sniff log per protocol (device max 1 MB). Map dumps append after register scans.
 
 Steps:
 1. Stop sniffer on device -> USB mass storage.
