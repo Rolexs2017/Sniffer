@@ -25,6 +25,10 @@ bool ui_session_begin(const char *name_8_3, const char *proto, const char *param
     if (!name_8_3 || !proto) {
         return false;
     }
+    /* Хвост прошлой сессии / clear без release блокировал бы open */
+    if (storage_log_is_open()) {
+        (void)storage_log_end();
+    }
     if (!storage_log_begin(name_8_3)) {
         return false;
     }

@@ -5,6 +5,7 @@
 #include "storage_msc.h"
 #include "storage_log_queue.h"
 #include "storage_owner.h"
+#include "w25q128.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -36,6 +37,7 @@ typedef struct {
 } fat_log_t;
 
 static fat_log_t s_log;
+static const char *s_begin_err = "";
 
 /* Лог-файлы протоколов (по одному) + дампы карт. */
 static const char *const s_log_bases[] = {
@@ -373,7 +375,8 @@ static bool log_recover_allocated_size(void)
             break;
         }
         if (next < 2u) {
-            return false;
+            /* битая цепочка — обрезаем до уже пройденных кластеров */
+            break;
         }
         cl = next;
     }
@@ -438,6 +441,11 @@ bool storage_log_is_open(void)
     return s_log.open != 0;
 }
 
+const char *storage_log_last_error(void)
+{
+    return s_begin_err ? s_begin_err : "";
+}
+
 uint32_t storage_log_size(void)
 {
     return s_log.open ? s_log.file_size : 0u;
@@ -450,7 +458,7 @@ bool storage_log_delete(const char *name_8_3)
         return false;
     }
     if (s_log.open && memcmp(s_log.name11, name11, 11) == 0) {
-        s_log.open = 0;
+        (void)storage_log_end();
     }
     if (!storage_msc_ensure_fat16() || !log_load_bpb()) {
         return false;
@@ -464,7 +472,7 @@ bool storage_log_delete(const char *name_8_3)
 bool storage_log_clear_all(void)
 {
     if (s_log.open) {
-        s_log.open = 0;
+        (void)storage_log_end();
     }
     if (!storage_msc_ensure_fat16() || !log_load_bpb()) {
         return false;
@@ -502,20 +510,51 @@ bool storage_log_begin(const char *name_8_3)
     char name11[11];
     uint8_t ent[32];
 
-    if (s_log.open || !storage_owner_acquire(STORAGE_OWNER_LOGGING)) {
+    s_begin_err = "";
+
+    if (s_log.open) {
+        (void)storage_log_end();
+    }
+    /* Owner залип после сбоя пути (open=0, owner=LOGGING) */
+    if (storage_owner_current() == STORAGE_OWNER_LOGGING) {
+        storage_owner_release(STORAGE_OWNER_LOGGING);
+    }
+    if (storage_owner_current() == STORAGE_OWNER_USB) {
+        s_begin_err = "USB";
         return false;
     }
+    if (storage_owner_current() == STORAGE_OWNER_FORMAT) {
+        s_begin_err = "fmt";
+        return false;
+    }
+    if (!storage_owner_acquire(STORAGE_OWNER_LOGGING)) {
+        s_begin_err = "busy";
+        return false;
+    }
+
     storage_log_q_reset_error();
     s_log.open = 0;
+
+    if (!w25q_is_present()) {
+        (void)w25q_init();
+    }
+    if (!w25q_is_present()) {
+        s_begin_err = "NoW25Q";
+        storage_owner_release(STORAGE_OWNER_LOGGING);
+        return false;
+    }
     if (!storage_msc_ensure_fat16()) {
+        s_begin_err = "FAT";
         storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
     if (!log_load_bpb()) {
+        s_begin_err = "BPB";
         storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
     if (!parse_name_83(name_8_3, name11)) {
+        s_begin_err = "name";
         storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;
     }
@@ -527,21 +566,31 @@ bool storage_log_begin(const char *name_8_3)
     if (found >= 0) {
         s_log.dir_idx = (uint16_t)found;
         if (!dir_read_entry(s_log.dir_idx, ent)) {
+            s_begin_err = "dirRd";
             storage_owner_release(STORAGE_OWNER_LOGGING);
             return false;
         }
         s_log.first_cl = get_u16(&ent[26]);
         s_log.file_size = get_u32(&ent[28]);
-        if (!log_recover_allocated_size()) {
-            storage_owner_release(STORAGE_OWNER_LOGGING);
-            return false;
-        }
-        if (!log_seek_end()) {
-            storage_owner_release(STORAGE_OWNER_LOGGING);
-            return false;
+        if (!log_recover_allocated_size() || !log_seek_end()) {
+            /* битый лог — обнулить и продолжить сессию */
+            if (s_log.first_cl >= 2u) {
+                (void)fat16_free_chain(s_log.first_cl);
+            }
+            s_log.first_cl = 0;
+            s_log.file_size = 0;
+            s_log.committed_size = 0;
+            s_log.cur_cl = 0;
+            s_log.pos_in_file = 0;
+            if (!dir_update_size() || !storage_msc_sync()) {
+                s_begin_err = "chain";
+                storage_owner_release(STORAGE_OWNER_LOGGING);
+                return false;
+            }
         }
     } else {
         if (free_slot < 0) {
+            s_begin_err = "dirFull";
             storage_owner_release(STORAGE_OWNER_LOGGING);
             return false;
         }
@@ -554,6 +603,7 @@ bool storage_log_begin(const char *name_8_3)
         s_log.cur_cl = 0;
         s_log.pos_in_file = 0;
         if (!dir_write_entry(s_log.dir_idx, ent)) {
+            s_begin_err = "dirWr";
             storage_owner_release(STORAGE_OWNER_LOGGING);
             return false;
         }
@@ -562,6 +612,7 @@ bool storage_log_begin(const char *name_8_3)
     s_log.open = 1;
     s_log.committed_size = s_log.file_size;
     if (!storage_msc_sync()) {
+        s_begin_err = "sync";
         s_log.open = 0;
         storage_owner_release(STORAGE_OWNER_LOGGING);
         return false;

@@ -40,6 +40,8 @@ bool     storage_log_write(const void *data, uint16_t len);
 bool     storage_log_end(void);
 bool     storage_log_is_open(void);
 uint32_t storage_log_size(void); /* размер открытого файла, иначе 0 */
+/** Краткая причина последней ошибки begin ("" если ок). */
+const char *storage_log_last_error(void);
 
 /** Удалить один файл 8.3 из корня (закрывает лог, если это он). */
 bool     storage_log_delete(const char *name_8_3);
