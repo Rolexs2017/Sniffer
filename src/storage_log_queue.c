@@ -3,8 +3,9 @@
 
 #include <string.h>
 
-#define STORAGE_LOG_Q_SLOTS  16u
+#define STORAGE_LOG_Q_SLOTS  24u
 #define STORAGE_LOG_Q_BYTES  256u
+#define STORAGE_LOG_Q_BATCH  8u
 
 typedef struct {
     uint16_t len;
@@ -62,7 +63,7 @@ bool storage_log_q_push(const void *data, uint16_t len)
 
 void storage_log_q_poll(void)
 {
-    for (uint8_t batch = 0; batch < 4u; batch++) {
+    for (uint8_t batch = 0; batch < STORAGE_LOG_Q_BATCH; batch++) {
         log_slot_t slot;
         uint32_t primask = __get_PRIMASK();
 

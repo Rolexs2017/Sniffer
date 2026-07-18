@@ -37,23 +37,7 @@ from .decoders.can_dbc import DbcDatabase, load_dbc
 from .widgets.filter_bar import FilterBar
 from .widgets.detail_panel import DetailPanel
 from .widgets.selectable_delegate import SelectableCellDelegate
-
-KNOWN_NAMES = (
-    "CAN.SNF",
-    "CAN2.SNF",
-    "MB.SNF",
-    "MB2.SNF",
-    "UART.SNF",
-    "UART2.SNF",
-    "I2C.SNF",
-    "I2C2.SNF",
-    "OBD.SNF",
-    "OBD2.SNF",
-    "ODBMAP.SNF",
-    "ODBMAP2.SNF",
-    "MBMAP.SNF",
-    "I2CMAP.SNF",
-)
+from .file_browser import list_sniffer_logs
 
 
 class MainWindow(QMainWindow):
@@ -398,31 +382,7 @@ class MainWindow(QMainWindow):
             return
         self._folder = folder
         self.file_list.clear()
-        found = []
-        for name in KNOWN_NAMES:
-            p = folder / name
-            if p.is_file():
-                found.append(p)
-        # any known sniff / map (.TXT / .SNF), включая старые *LOG
-        globs = []
-        for pat in ("*.TXT", "*.txt", "*.SNF", "*.snf"):
-            globs.extend(sorted(folder.glob(pat)))
-        for p in globs:
-            up = p.name.upper()
-            stem = p.stem.upper()
-            if p not in found and up.endswith((".TXT", ".SNF")):
-                known = (
-                    stem in (
-                        "CAN", "CAN2", "MB", "MB2", "UART", "UART2",
-                        "I2C", "I2C2", "OBD", "OBD2", "ODBMAP", "ODBMAP2",
-                        "MBMAP", "I2CMAP",
-                    )
-                    or stem.startswith((
-                        "CANLOG", "MBLOG", "UARTLOG", "I2CLOG", "OBDLOG", "OBDSCA",
-                    ))
-                )
-                if known:
-                    found.append(p)
+        found = list_sniffer_logs(folder)
         for p in found:
             item = QListWidgetItem(p.name)
             item.setData(Qt.UserRole, str(p))
@@ -431,6 +391,7 @@ class MainWindow(QMainWindow):
             self.file_list.addItem(item)
         self.statusBar().showMessage(f"Папка: {folder} — файлов: {len(found)}")
         if found:
+            self.file_list.setCurrentRow(0)
             self.load_path(found[0])
 
     def _on_file_list_open(self, item: QListWidgetItem) -> None:

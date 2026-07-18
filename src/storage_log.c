@@ -13,7 +13,7 @@
 #include <stdio.h>
 
 #define PART_START_LBA  64u
-#define LOG_SYNC_BYTES  4096u
+#define LOG_SYNC_BYTES  8192u
 
 typedef struct {
     uint32_t boot_lba;
@@ -56,14 +56,14 @@ static uint8_t  s_ro_seek_valid;
 
 static uint8_t  s_ro_secbuf[STORAGE_MSC_BLOCK_SIZE];
 
-/* Стемы логов/карт (без расширения) — seed создаёт пустые .SNF */
+/* Стемы логов/карт — seed только .SNF */
 static const char *const s_log_stems[] = {
     "MB",
     "UART",
     "I2C",
     "CAN",
     "OBD",
-    "ODBMAP",
+    "OBDMAP",
     "I2CMAP",
     "MBMAP",
 };
@@ -561,24 +561,20 @@ bool storage_log_clear_all(void)
     /* Старые архивы ротации (до отключения) — подчистить, если есть */
     {
         static const char *const legacy[] = {
-            "MBLOG.TXT", "MBLOG.SNF", "MBLOG1.TXT", "MBLOG2.TXT", "MBLOG3.TXT",
-            "MBLOG2.SNF",
-            "UARTLOG.TXT", "UARTLOG.SNF", "UARTLO1.TXT", "UARTLO2.TXT", "UARTLO3.TXT",
-            "UARTLOG2.TXT", "UARTLOG2.SNF",
-            "I2CLOG.TXT", "I2CLOG.SNF", "I2CLOG1.TXT", "I2CLOG2.TXT", "I2CLOG3.TXT",
-            "I2CLOG2.SNF",
-            "CANLOG.TXT", "CANLOG.SNF", "CANLOG1.TXT", "CANLOG2.TXT", "CANLOG3.TXT",
-            "CANLOG2.SNF",
-            "OBDLOG.TXT", "OBDLOG.SNF", "OBDLOG1.TXT", "OBDLOG2.TXT", "OBDLOG3.TXT",
-            "OBDLOG2.SNF",
+            "MBLOG.TXT", "MBLOG.SNF", "MBLOG2.SNF", "MBLOG2.TXT",
+            "UARTLOG.TXT", "UARTLOG.SNF", "UARTLOG2.TXT", "UARTLOG2.SNF",
+            "I2CLOG.TXT", "I2CLOG.SNF", "I2CLOG2.TXT", "I2CLOG2.SNF",
+            "CANLOG.TXT", "CANLOG.SNF", "CANLOG2.TXT", "CANLOG2.SNF",
+            "OBDLOG.TXT", "OBDLOG.SNF", "OBDLOG2.TXT", "OBDLOG2.SNF",
             "OBDSCA.TXT", "OBDSCA.SNF", "OBDSCA2.TXT", "OBDSCA2.SNF",
+            "ODBMAP.TXT", "ODBMAP.SNF", "ODBMAP2.TXT", "ODBMAP2.SNF",
+            "MB.TXT", "UART.TXT", "I2C.TXT", "CAN.TXT", "OBD.TXT",
+            "OBDMAP.TXT", "I2CMAP.TXT", "MBMAP.TXT",
         };
         for (unsigned i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++) {
             char name11[11];
             if (parse_name_83(legacy[i], name11)) {
-                if (!delete_by_name11(name11)) {
-                    return false;
-                }
+                (void)delete_by_name11(name11);
             }
         }
     }

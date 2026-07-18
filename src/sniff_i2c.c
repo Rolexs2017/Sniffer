@@ -7,7 +7,6 @@
  *   - SDA change  → sniff_i2c_on_sda_edge(sda, scl)
  */
 #include "sniff_i2c.h"
-#include "sniff_queue.h"
 #include "frame_proto.h"
 #include "sniffer_config.h"
 #include "main.h"
@@ -125,12 +124,6 @@ static void emit_frame(void)
     }
 
     if (s_len > 0 || (flags & FP_I2C_FLAG_NACK)) {
-        uint8_t out[1 + SNIFF_I2C_MAX_BYTES];
-        out[0] = s_addr;
-        if (s_len) {
-            memcpy(&out[1], s_buf, s_len);
-        }
-        (void)sniff_queue_push(FP_TYPE_I2C, flags, out, (uint16_t)(1u + s_len));
         ring_push(s_addr, flags, s_buf, (uint8_t)s_len, khz);
     }
 }

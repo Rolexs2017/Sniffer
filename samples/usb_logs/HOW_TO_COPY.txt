@@ -11,7 +11,7 @@ Copy INTO the ROOT of USB volume "SNIFFER" (not a subfolder):
   I2C.SNF
   CAN.SNF
   OBD.SNF
-  ODBMAP.SNF
+  OBDMAP.SNF
   I2CMAP.SNF
   MBMAP.SNF
   MANUAL.TXT      (optional, for PC; not shown in device Logs menu)

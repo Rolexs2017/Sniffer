@@ -100,7 +100,7 @@ USB:             разъём BlackPill (PA11/PA12) — режим «USB-нак�
   I2C.SNF           I2C
   CAN.SNF           CAN
   OBD.SNF           OBD/UDS (пассивный сниффер)
-  ODBMAP.SNF        OBD сканер (активный)
+  OBDMAP.SNF        OBD сканер (активный)
   I2CMAP / MBMAP    дампы карт регистров
   На ПК смотрите *.SNF через pc/log_viewer (экспорт в TXT/CSV).
 
@@ -134,7 +134,7 @@ CAN/OBD: bitrate; нужен MCP2515 («нет MCP2515» — модуль не �
 
 8.3. OBD (активный, MCP2515)
   bitrate → галочки Mode 01 / 03 / 07 / 0A / 09 → [Старт].
-  Запросы на 0x7DF, ответы 0x7E8…0x7EF (ISO-TP). Лог → ODBMAP.SNF.
+  Запросы на 0x7DF, ответы 0x7E8…0x7EF (ISO-TP). Лог → OBDMAP.SNF.
   Маркеры сессии (навигация на ПК, F3 / «Сес»):
     # SESSION OBD/UDS 500k scan
     # SCAN OBD mode=01
@@ -206,7 +206,7 @@ C) Снять логи на ПК
 
 D) CAN / OBD
    Подключить MCP2515 → Сниффер → CAN или OBD → bitrate → Старт (пассивно).
-   Активный опрос PID/DTC: Сканер → OBD → Mode → Старт → ODBMAP.*.
+   Активный опрос PID/DTC: Сканер → OBD → Mode → Старт → OBDMAP.*.
 
 E) Очистка DTC
    Сканер → OBD → Очист.DTC → Да (Mode 04).
@@ -233,7 +233,7 @@ E) Очистка DTC
 
 15. ОБРАЗЦЫ В ЭТОЙ ПАПКЕ
 --------------------------------------------------------------------------------
-  MB.SNF / OBD.SNF / ODBMAP.SNF / … — примеры (расшифровка: pc/log_viewer)
+  MB.SNF / OBD.SNF / OBDMAP.SNF / … — примеры (расшифровка: pc/log_viewer)
                просмотра на экране «Логи» / в pc/log_viewer
   *MAP.SNF   — примеры дампов карт регистров
   HOW_TO_COPY.txt — как скопировать файлы на том SNIFFER

@@ -3,8 +3,6 @@
  * @brief RS485 listen-only via USART6 + DE pin held LOW.
  */
 #include "sniff_rs485.h"
-#include "sniff_queue.h"
-#include "frame_proto.h"
 #include "sniffer_config.h"
 #include "main.h"
 #include <string.h>
@@ -109,5 +107,4 @@ void sniff_rs485_poll(void)
     if (s_frame_hook) {
         s_frame_hook(frame, len);
     }
-    (void)sniff_queue_push(FP_TYPE_RS485, 0, frame, len);
 }

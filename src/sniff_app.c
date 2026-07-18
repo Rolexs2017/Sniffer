@@ -3,7 +3,6 @@
  */
 #include "sniff_app.h"
 #include "sniffer_config.h"
-#include "sniff_queue.h"
 #include "sniff_can.h"
 #include "sniff_usart.h"
 #include "sniff_rs485.h"
@@ -122,8 +121,6 @@ static void uart_health_check(void)
 
 void sniff_app_init(void)
 {
-    sniff_queue_init();
-
     if (s_channels & SNIFF_CH_CAN) {
         (void)sniff_can_init(s_can_bitrate);
     }
@@ -158,12 +155,6 @@ void sniff_app_poll(void)
     }
     if (s_channels & SNIFF_CH_CAN) {
         sniff_can_poll();
-    }
-
-    /* Очередь больше не уходит на хост — дренируем, чтобы не копить drop */
-    fp_frame_t f;
-    while (sniff_queue_pop(&f)) {
-        (void)f;
     }
 }
 

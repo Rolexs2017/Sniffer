@@ -19,6 +19,7 @@ static void cs_low(void)
 static void cs_high(void)
 {
     HAL_GPIO_WritePin(W25Q_CS_PORT, W25Q_CS_PIN, GPIO_PIN_SET);
+    spi1_release();
 }
 
 static void bus_begin(void)

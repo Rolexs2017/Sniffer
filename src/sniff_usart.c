@@ -3,8 +3,6 @@
  * @brief USART2 RX-only sniffer (PA3).
  */
 #include "sniff_usart.h"
-#include "sniff_queue.h"
-#include "frame_proto.h"
 #include "sniffer_config.h"
 #include "main.h"
 #include <string.h>
@@ -103,5 +101,4 @@ void sniff_usart_poll(void)
     if (s_frame_hook) {
         s_frame_hook(frame, len);
     }
-    (void)sniff_queue_push(FP_TYPE_USART, 0, frame, len);
 }

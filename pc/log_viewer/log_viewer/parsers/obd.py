@@ -1,4 +1,4 @@
-"""Парсер OBD.TXT / ODBMAP.TXT."""
+"""Парсер OBD.TXT / OBDMAP.TXT."""
 from __future__ import annotations
 
 import re

@@ -3,8 +3,6 @@
  * @brief CAN через MCP2515: listen-only (сниффер) или normal + TX (сканер).
  */
 #include "sniff_can.h"
-#include "sniff_queue.h"
-#include "frame_proto.h"
 #include "sniffer_config.h"
 #include "spi1_bus.h"
 #include "main.h"
@@ -389,23 +387,7 @@ static void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const 
     if (!s_enabled) {
         return;
     }
-    uint8_t payload[3 + 1 + 8];
-    payload[0] = (uint8_t)((id >> 16) & 0xFF);
-    payload[1] = (uint8_t)((id >> 8) & 0xFF);
-    payload[2] = (uint8_t)(id & 0xFF);
-    payload[3] = dlc > 8 ? 8 : dlc;
-    uint8_t n = payload[3];
-    if (n && data) {
-        memcpy(&payload[4], data, n);
-    }
-    uint8_t flags = 0;
-    if (ext) {
-        flags |= FP_CAN_FLAG_EXT;
-    }
-    if (rtr) {
-        flags |= FP_CAN_FLAG_RTR;
-    }
-    (void)sniff_queue_push(FP_TYPE_CAN, flags, payload, (uint16_t)(4u + n));
+    uint8_t n = dlc > 8 ? 8 : dlc;
     /* грубая оценка бит кадра (std/ext) для bus load */
     {
         uint32_t bits = ext ? 67u : 47u;

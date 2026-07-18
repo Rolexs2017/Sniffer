@@ -29,6 +29,8 @@ extern "C" {
 
 void spi1_claim_w25q(void);
 void spi1_claim_mcp(void);
+/** После транзакции W25Q — вернуть прескалер MCP (если не USB boost). */
+void spi1_release(void);
 
 /** USB MSC: SPI1 на максимум, MCP не снижает скорость. */
 void spi1_w25q_boost(bool on);

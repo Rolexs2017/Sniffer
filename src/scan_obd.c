@@ -5,13 +5,11 @@
 #include "scan_obd.h"
 #include "sniff_can.h"
 #include "obd_decode.h"
+#include "obd_can.h"
 #include "main.h"
 #include <stdio.h>
 #include <string.h>
 
-#define OBD_REQ_ID     0x7DFu
-#define OBD_RSP_MIN    0x7E8u
-#define OBD_RSP_MAX    0x7EFu
 #define OBD_TIMEOUT_MS 150u
 #define PID_Q_MAX      48u
 #define STEP_Q_MAX     24u
@@ -77,7 +75,7 @@ static void set_status(const char *s)
 
 static bool is_obd_rsp(uint32_t id)
 {
-    return id >= OBD_RSP_MIN && id <= OBD_RSP_MAX;
+    return obd_can_is_rsp(id);
 }
 
 static bool is_support_pid(uint8_t pid)
@@ -261,16 +259,13 @@ static bool send_isotp_sf(uint8_t mode, uint8_t has_pid, uint8_t pid)
         }
         emit_line(line);
     }
-    return sniff_can_send(OBD_REQ_ID, false, 8, frame);
+    return sniff_can_send(OBD_CAN_REQ_ID, false, 8, frame);
 }
 
 static void send_fc(uint32_t rsp_id)
 {
-    uint32_t tx_id = rsp_id - 8u;
+    uint32_t tx_id = obd_can_fc_tx_id(rsp_id);
     uint8_t fc[8] = { 0x30, 0x00, 0x00, 0, 0, 0, 0, 0 };
-    if (tx_id < 0x7E0u || tx_id > 0x7E7u) {
-        tx_id = 0x7E0u;
-    }
     (void)sniff_can_send(tx_id, false, 8, fc);
 }
 

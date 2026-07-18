@@ -2,7 +2,6 @@
  * @file sys_status.c
  */
 #include "sys_status.h"
-#include "sniff_queue.h"
 #include "storage_log_queue.h"
 #include "sniff_can.h"
 #include "sniff_i2c.h"
@@ -39,12 +38,11 @@ const char *sys_status_reset_cause(void)
 void sys_status_format_diag(char *dst, uint16_t dst_sz)
 {
     snprintf(dst, dst_sz,
-             "rst=%s Qdrop=%lu logQ=%lu\r\n"
+             "rst=%s logQ=%lu\r\n"
              "CANring=%lu ovf=%lu load=%u%%\r\n"
              "I2Cring=%lu ovld=%lu scl=%uk\r\n"
              "W25Q=%s id=%06lX",
              s_reset,
-             (unsigned long)sniff_queue_dropped(),
              (unsigned long)storage_log_q_dropped(),
              (unsigned long)sniff_can_ring_dropped(),
              (unsigned long)sniff_can_hw_overflow(),
