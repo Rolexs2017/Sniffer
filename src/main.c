@@ -11,6 +11,7 @@
 #include "watchdog.h"
 #include "sys_status.h"
 #include "scope.h"
+#include "siggen.h"
 
 SPI_HandleTypeDef  hspi1;
 SPI_HandleTypeDef  hspi3;
@@ -48,6 +49,7 @@ int main(void)
 
     sniff_app_init();
     (void)scope_init();
+    (void)siggen_init();
     watchdog_init();
 
     while (1) {

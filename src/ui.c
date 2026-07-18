@@ -31,6 +31,7 @@
 #include "w25q128.h"
 #include "watchdog.h"
 #include "scope.h"
+#include "siggen.h"
 #include "main.h"
 #include <stdio.h>
 #include <string.h>
@@ -57,7 +58,8 @@ typedef enum {
     UI_SELFTEST,
     UI_LOG_LIST,
     UI_LOG_VIEW,
-    UI_SCOPE
+    UI_SCOPE,
+    UI_GEN
 } ui_screen_t;
 
 typedef enum {
@@ -75,13 +77,14 @@ typedef struct {
 
 /* Главный экран:
  * [Сниффер] [Сканер]
- * [Осциллограф]
+ * [Осц.]    [Ген.]
  * [Логи]    [USB]
  * [Настройки]
  */
 static const btn_t s_home_sniff = { 10,  40, 145, 36, "Сниффер" };
 static const btn_t s_home_scan  = { 165, 40, 145, 36, "Сканер" };
-static const btn_t s_home_scope = { 10,  84, 300, 36, "Осциллограф" };
+static const btn_t s_home_scope = { 10,  84, 145, 36, "Осц." };
+static const btn_t s_home_gen   = { 165, 84, 145, 36, "Ген." };
 static const btn_t s_home_logs  = { 10, 128, 145, 36, "Логи" };
 static const btn_t s_home_usb   = { 165, 128, 145, 36, "USB" };
 static const btn_t s_home_set   = { 10, 172, 300, 36, "Настройки" };
@@ -95,6 +98,15 @@ static const btn_t s_sc_vs_p = { 220, 178, 46, 28, "V+" };
 static const btn_t s_sc_trig = { 270, 178, 42, 28, NULL };
 static const btn_t s_sc_one  = { 8,   210, 70, 26, "1кадр" };
 static const btn_t s_sc_back = { 84,  210, 228, 26, "Назад" };
+
+/* Генератор: частота / заполнение / скважность */
+static const btn_t s_gn_fm   = { 10,  120, 70, 36, "F-" };
+static const btn_t s_gn_fp   = { 88,  120, 70, 36, "F+" };
+static const btn_t s_gn_dm   = { 166, 120, 70, 36, "%-" };
+static const btn_t s_gn_dp   = { 244, 120, 70, 36, "%+" };
+static const btn_t s_gn_run  = { 10,  164, 145, 36, NULL };
+static const btn_t s_gn_preset = { 165, 164, 145, 36, "1кГц 50%" };
+static const btn_t s_gn_back = { 10,  208, 300, 28, "Назад" };
 
 static const btn_t s_set_bl_m   = { 10,  48, 70, 40, "-" };
 static const btn_t s_set_bl_p   = { 240, 48, 70, 40, "+" };
@@ -222,9 +234,10 @@ static const uint32_t s_can_rates[] = { 1000000u, 500000u, 250000u, 125000u, 100
 #define CAN_RATE_COUNT (sizeof(s_can_rates) / sizeof(s_can_rates[0]))
 
 static ui_screen_t s_screen;
-static uint8_t s_home_sel; /* KEY highlight 0..5 */
+static uint8_t s_home_sel; /* KEY highlight 0..6 */
 static char s_sc_run_lbl[12];
 static char s_sc_trig_lbl[12];
+static char s_gn_run_lbl[12];
 static uint32_t s_scope_last_draw_ms;
 static uint8_t s_scan_sel; /* KEY: 0=I2C 1=MB на меню сканера */
 static uint8_t s_sniff_sel; /* KEY: 0..4 CAN/UART/Modbus/I2C/OBD */
@@ -465,11 +478,13 @@ static void redraw_selftest(void);
 static void redraw_log_list(void);
 static void redraw_log_view(void);
 static void redraw_scope(void);
+static void redraw_gen(void);
 static void go_settings(void);
 static void go_cal(void);
 static void go_log_list(void);
 static void go_log_view(uint8_t idx);
 static void go_scope(void);
+static void go_gen(void);
 static void leave_scope(void);
 static void leave_settings(void);
 static void settings_persist(void);
@@ -2826,9 +2841,10 @@ static void redraw_home(void)
     draw_button(&s_home_sniff, (s_home_sel == 0) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_home_scan,  (s_home_sel == 1) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_home_scope, (s_home_sel == 2) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
-    draw_button(&s_home_logs,  (s_home_sel == 3) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
-    draw_button(&s_home_usb,   (s_home_sel == 4) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
-    draw_button(&s_home_set,   (s_home_sel == 5) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_home_gen,   (s_home_sel == 3) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_home_logs,  (s_home_sel == 4) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_home_usb,   (s_home_sel == 5) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_home_set,   (s_home_sel == 6) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
 }
 
 #define SCOPE_PLOT_X  8u
@@ -2907,7 +2923,9 @@ static void redraw_scope(void)
     scope_draw_wave();
     scope_draw_info();
     scope_draw_controls();
-    set_status(scope_is_run() ? "PA10→PA2 тест 30кГц" : "STOP");
+    set_status(scope_is_run()
+                   ? (siggen_is_run() ? "ген→PA2" : "RUN PA2")
+                   : "STOP");
     s_scope_last_draw_ms = HAL_GetTick();
 }
 
@@ -2928,6 +2946,75 @@ static void go_scope(void)
     }
     s_screen = UI_SCOPE;
     redraw_scope();
+}
+
+static void gen_format_freq(char *buf, size_t n, uint32_t hz)
+{
+    if (hz >= 1000u && (hz % 1000u) == 0u) {
+        snprintf(buf, n, "%lu кГц", (unsigned long)(hz / 1000u));
+    } else if (hz >= 1000u) {
+        snprintf(buf, n, "%lu.%lu кГц",
+                 (unsigned long)(hz / 1000u),
+                 (unsigned long)((hz % 1000u) / 100u));
+    } else {
+        snprintf(buf, n, "%lu Гц", (unsigned long)hz);
+    }
+}
+
+static void gen_draw_params(void)
+{
+    char line[48];
+    char fbuf[24];
+    uint8_t d = siggen_duty_pct();
+    uint32_t sk = siggen_skvazh_x100();
+
+    ili9341_fill_rect(8, 44, 304, 68, COLOR_BLACK);
+    gen_format_freq(fbuf, sizeof(fbuf), siggen_freq_hz());
+    snprintf(line, sizeof(line), "F = %s", fbuf);
+    ili9341_draw_str(16, 48, line, COLOR_CYAN, COLOR_BLACK, 2);
+
+    snprintf(line, sizeof(line), "заполнение %u%%", (unsigned)d);
+    ili9341_draw_str(16, 78, line, COLOR_WHITE, COLOR_BLACK, 1);
+
+    snprintf(line, sizeof(line), "скважность %lu.%02lu",
+             (unsigned long)(sk / 100u), (unsigned long)(sk % 100u));
+    ili9341_draw_str(16, 94, line, COLOR_GRAY, COLOR_BLACK, 1);
+}
+
+static void gen_draw_controls(void)
+{
+    snprintf(s_gn_run_lbl, sizeof(s_gn_run_lbl), "%s",
+             siggen_is_run() ? "Стоп" : "Пуск");
+    draw_button(&s_gn_fm, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_gn_fp, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_gn_dm, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_gn_dp, COLOR_BLUE, COLOR_WHITE);
+    draw_mb_setting_btn(&s_gn_run, s_gn_run_lbl,
+                        siggen_is_run() ? COLOR_RED : COLOR_GREEN);
+    draw_button(&s_gn_preset, COLOR_DKGRAY, COLOR_WHITE);
+    draw_button(&s_gn_back, COLOR_RED, COLOR_WHITE);
+}
+
+static void redraw_gen(void)
+{
+    ili9341_fill(COLOR_BLACK);
+    draw_header("Генератор PA10");
+    gen_draw_params();
+    gen_draw_controls();
+    set_status(siggen_is_run() ? "выход PA10 RUN" : "выход PA10 STOP");
+}
+
+static void go_gen(void)
+{
+    sniff_ui_stop_all();
+    if (usb_msc_is_active()) {
+        usb_msc_stop();
+    }
+    if (scope_active()) {
+        leave_scope();
+    }
+    s_screen = UI_GEN;
+    redraw_gen();
 }
 
 static void redraw_sniff_menu(void)
@@ -3726,8 +3813,10 @@ static void handle_key(void)
                 } else if (s_home_sel == 2) {
                     go_scope();
                 } else if (s_home_sel == 3) {
-                    go_log_list();
+                    go_gen();
                 } else if (s_home_sel == 4) {
+                    go_log_list();
+                } else if (s_home_sel == 5) {
                     go_usb();
                 } else {
                     go_settings();
@@ -3736,6 +3825,10 @@ static void handle_key(void)
                 scope_run_toggle();
                 scope_draw_controls();
                 set_status(scope_is_run() ? "RUN" : "STOP");
+            } else if (s_screen == UI_GEN) {
+                siggen_toggle();
+                gen_draw_controls();
+                set_status(siggen_is_run() ? "выход PA10 RUN" : "выход PA10 STOP");
             } else if (s_screen == UI_LOG_LIST) {
                 go_log_view(s_log_list_sel);
             } else if (s_screen == UI_LOG_VIEW) {
@@ -3792,10 +3885,10 @@ static void handle_key(void)
             }
         } else if (held >= 800) {
             if (s_screen == UI_HOME) {
-                s_home_sel = (uint8_t)((s_home_sel + 1u) % 6u);
+                s_home_sel = (uint8_t)((s_home_sel + 1u) % 7u);
                 redraw_home();
                 led_blink(3);
-            } else if (s_screen == UI_SCOPE) {
+            } else if (s_screen == UI_SCOPE || s_screen == UI_GEN) {
                 go_home();
                 led_blink(2);
             } else if (s_screen == UI_LOG_LIST) {
@@ -3857,14 +3950,17 @@ static void handle_touch(uint16_t x, uint16_t y)
         } else if (hit(&s_home_scope, x, y)) {
             s_home_sel = 2;
             go_scope();
-        } else if (hit(&s_home_logs, x, y)) {
+        } else if (hit(&s_home_gen, x, y)) {
             s_home_sel = 3;
+            go_gen();
+        } else if (hit(&s_home_logs, x, y)) {
+            s_home_sel = 4;
             go_log_list();
         } else if (hit(&s_home_usb, x, y)) {
-            s_home_sel = 4;
+            s_home_sel = 5;
             go_usb();
         } else if (hit(&s_home_set, x, y)) {
-            s_home_sel = 5;
+            s_home_sel = 6;
             go_settings();
         }
         return;
@@ -3904,6 +4000,34 @@ static void handle_touch(uint16_t x, uint16_t y)
             scope_single();
             scope_draw_controls();
             set_status("1 кадр");
+        }
+        return;
+    }
+
+    if (s_screen == UI_GEN) {
+        if (hit(&s_gn_back, x, y)) {
+            go_home();
+        } else if (hit(&s_gn_run, x, y)) {
+            siggen_toggle();
+            gen_draw_controls();
+            set_status(siggen_is_run() ? "выход PA10 RUN" : "выход PA10 STOP");
+        } else if (hit(&s_gn_fm, x, y)) {
+            siggen_freq_step(-1);
+            gen_draw_params();
+        } else if (hit(&s_gn_fp, x, y)) {
+            siggen_freq_step(1);
+            gen_draw_params();
+        } else if (hit(&s_gn_dm, x, y)) {
+            siggen_duty_step(-1);
+            gen_draw_params();
+        } else if (hit(&s_gn_dp, x, y)) {
+            siggen_duty_step(1);
+            gen_draw_params();
+        } else if (hit(&s_gn_preset, x, y)) {
+            siggen_set_freq_hz(1000u);
+            siggen_set_duty_pct(50u);
+            gen_draw_params();
+            set_status("пресет 1кГц 50%");
         }
         return;
     }

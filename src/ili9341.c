@@ -11,6 +11,34 @@ extern SPI_HandleTypeDef hspi3;
 static uint8_t s_bl_pct = 100;
 static TIM_HandleTypeDef s_htim1;
 static uint8_t s_bl_pwm_ok;
+static uint32_t s_pwm_arr = 2799u;
+static uint32_t s_pwm_hz = 30000u;
+static uint8_t s_ch3_on;
+static uint8_t s_ch3_duty = 50u;
+
+static void bl_apply_compare(void)
+{
+    if (!s_bl_pwm_ok) {
+        return;
+    }
+    uint32_t pulse = ((uint32_t)s_bl_pct * s_pwm_arr) / 100u;
+    __HAL_TIM_SET_COMPARE(&s_htim1, TIM_CHANNEL_1, pulse);
+}
+
+static void ch3_apply_compare(void)
+{
+    if (!s_bl_pwm_ok || !s_ch3_on) {
+        return;
+    }
+    uint32_t pulse = ((uint32_t)s_ch3_duty * s_pwm_arr) / 100u;
+    if (pulse == 0u) {
+        pulse = 1u;
+    }
+    if (pulse >= s_pwm_arr) {
+        pulse = s_pwm_arr - 1u;
+    }
+    __HAL_TIM_SET_COMPARE(&s_htim1, TIM_CHANNEL_3, pulse);
+}
 
 static void backlight_pwm_init(void)
 {
@@ -25,14 +53,14 @@ static void backlight_pwm_init(void)
     g.Alternate = GPIO_AF1_TIM1;
     HAL_GPIO_Init(TFT_BL_PORT, &g);
 
-    /* TIM1 @ 84 МГц: PSC=0, ARR=2799 → 30 кГц (и BL, и тест PA10) */
+    /* TIM1 @ 84 МГц: по умолчанию 30 кГц */
     s_htim1.Instance = TIM1;
     s_htim1.Init.Prescaler = 0;
     s_htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
     s_htim1.Init.Period = 2799;
     s_htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     s_htim1.Init.RepetitionCounter = 0;
-    s_htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+    s_htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
     if (HAL_TIM_PWM_Init(&s_htim1) != HAL_OK) {
         g.Mode = GPIO_MODE_OUTPUT_PP;
         g.Alternate = 0;
@@ -53,18 +81,22 @@ static void backlight_pwm_init(void)
     (void)HAL_TIM_PWM_ConfigChannel(&s_htim1, &oc, TIM_CHANNEL_1);
     (void)HAL_TIM_PWM_Start(&s_htim1, TIM_CHANNEL_1);
 
-    /* PA10 TIM1_CH3 — прямоугольник 30 кГц 50% для проверки осциллографа */
-    g.Pin = GPIO_PIN_10;
+    /* PA10 TIM1_CH3 — выход генератора (включается из siggen) */
+    g.Pin = SCOPE_TEST_OUT_PIN;
     g.Speed = GPIO_SPEED_FREQ_HIGH;
     g.Alternate = GPIO_AF1_TIM1;
     g.Mode = GPIO_MODE_AF_PP;
-    HAL_GPIO_Init(GPIOA, &g);
-    oc.Pulse = 1400; /* ~50% */
+    HAL_GPIO_Init(SCOPE_TEST_OUT_PORT, &g);
+    oc.Pulse = 1400;
     (void)HAL_TIM_PWM_ConfigChannel(&s_htim1, &oc, TIM_CHANNEL_3);
-    (void)HAL_TIM_PWM_Start(&s_htim1, TIM_CHANNEL_3);
+    /* не стартуем CH3 — ждём siggen_start */
 
     __HAL_TIM_MOE_ENABLE(&s_htim1);
+    s_pwm_arr = 2799u;
+    s_pwm_hz = 30000u;
     s_bl_pwm_ok = 1;
+    s_ch3_on = 0;
+    bl_apply_compare();
 }
 
 void ili9341_set_backlight(uint8_t percent)
@@ -77,8 +109,7 @@ void ili9341_set_backlight(uint8_t percent)
     }
     s_bl_pct = percent;
     if (s_bl_pwm_ok) {
-        uint32_t pulse = ((uint32_t)percent * 2799u) / 100u;
-        __HAL_TIM_SET_COMPARE(&s_htim1, TIM_CHANNEL_1, pulse);
+        bl_apply_compare();
     } else {
         HAL_GPIO_WritePin(TFT_BL_PORT, TFT_BL_PIN,
                           percent ? GPIO_PIN_SET : GPIO_PIN_RESET);
@@ -88,6 +119,105 @@ void ili9341_set_backlight(uint8_t percent)
 uint8_t ili9341_get_backlight(void)
 {
     return s_bl_pct;
+}
+
+bool ili9341_pwm_ready(void)
+{
+    return s_bl_pwm_ok != 0;
+}
+
+uint32_t ili9341_pwm_get_hz(void)
+{
+    return s_pwm_hz;
+}
+
+bool ili9341_pwm_set_hz(uint32_t hz)
+{
+    if (!s_bl_pwm_ok || hz < 10u || hz > 100000u) {
+        return false;
+    }
+    /* TIM1 clk = 84 МГц (APB2) */
+    const uint32_t timclk = 84000000u;
+    uint32_t div = timclk / hz;
+    if (div < 2u) {
+        div = 2u;
+    }
+    uint32_t psc = 0;
+    uint32_t arr = div - 1u;
+    while (arr > 0xFFFFu) {
+        psc++;
+        arr = (div / (psc + 1u)) - 1u;
+        if (psc > 0xFFFFu) {
+            return false;
+        }
+    }
+    if (arr < 99u) {
+        /* мало разрешения для % — поднять ARR */
+        psc = 0;
+        arr = 99u;
+        /* фактическая частота будет выше запрошенной — пересчитаем ниже */
+        uint32_t need = timclk / (hz * 100u);
+        if (need > 0u) {
+            psc = need - 1u;
+            arr = 99u;
+        }
+    }
+
+    __HAL_TIM_DISABLE(&s_htim1);
+    __HAL_TIM_SET_PRESCALER(&s_htim1, psc);
+    __HAL_TIM_SET_AUTORELOAD(&s_htim1, arr);
+    s_htim1.Instance->EGR = TIM_EGR_UG;
+    s_pwm_arr = arr;
+    s_pwm_hz = timclk / ((psc + 1u) * (arr + 1u));
+    bl_apply_compare();
+    ch3_apply_compare();
+    __HAL_TIM_ENABLE(&s_htim1);
+    return true;
+}
+
+void ili9341_pwm_set_ch3_duty(uint8_t pct)
+{
+    if (pct < 1u) {
+        pct = 1u;
+    }
+    if (pct > 99u) {
+        pct = 99u;
+    }
+    s_ch3_duty = pct;
+    ch3_apply_compare();
+}
+
+void ili9341_pwm_ch3_enable(bool on)
+{
+    if (!s_bl_pwm_ok) {
+        return;
+    }
+    if (on) {
+        GPIO_InitTypeDef g = {0};
+        g.Pin = SCOPE_TEST_OUT_PIN;
+        g.Mode = GPIO_MODE_AF_PP;
+        g.Pull = GPIO_NOPULL;
+        g.Speed = GPIO_SPEED_FREQ_HIGH;
+        g.Alternate = GPIO_AF1_TIM1;
+        HAL_GPIO_Init(SCOPE_TEST_OUT_PORT, &g);
+        ch3_apply_compare();
+        if (!s_ch3_on) {
+            (void)HAL_TIM_PWM_Start(&s_htim1, TIM_CHANNEL_3);
+            s_ch3_on = 1;
+        }
+    } else {
+        if (s_ch3_on) {
+            (void)HAL_TIM_PWM_Stop(&s_htim1, TIM_CHANNEL_3);
+            s_ch3_on = 0;
+        }
+        GPIO_InitTypeDef g = {0};
+        g.Pin = SCOPE_TEST_OUT_PIN;
+        g.Mode = GPIO_MODE_OUTPUT_PP;
+        g.Pull = GPIO_NOPULL;
+        g.Speed = GPIO_SPEED_FREQ_HIGH;
+        HAL_GPIO_Init(SCOPE_TEST_OUT_PORT, &g);
+        HAL_GPIO_WritePin(SCOPE_TEST_OUT_PORT, SCOPE_TEST_OUT_PIN, GPIO_PIN_RESET);
+    }
 }
 
 /* ASCII 32..126 */
