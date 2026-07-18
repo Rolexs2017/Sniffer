@@ -1,4 +1,4 @@
-"""Парсер I2CLOG.TXT."""
+"""Парсер I2C.TXT."""
 from __future__ import annotations
 
 import re

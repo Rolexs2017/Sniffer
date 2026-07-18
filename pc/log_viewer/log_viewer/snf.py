@@ -14,7 +14,7 @@ SNF_UID_SIZE = 12
 SNF_IV_SIZE = 16
 SNF_KEY_SIZE = 16
 
-# Должен совпадать с SNF_CRYPTO_SECRET_BYTES в snf_crypto.c
+# Должен совпадать с SNF_CRYPTO_SECRET_BYTES в include/sniffer_config.h
 _SECRET = bytes(
     [
         0x53,

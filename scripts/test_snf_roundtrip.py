@@ -12,8 +12,8 @@ from log_viewer.snf import decrypt_snf, encrypt_snf, is_snf_bytes, parse_header 
 
 
 def main() -> int:
-    sample_txt = ROOT / "samples" / "usb_logs" / "MBLOG.TXT"
-    out_snf = ROOT / "samples" / "usb_logs" / "MBLOG.SNF"
+    sample_txt = ROOT / "samples" / "usb_logs" / "MB.TXT"
+    out_snf = ROOT / "samples" / "usb_logs" / "MB.SNF"
     if not sample_txt.is_file():
         plain = b"# SESSION Modbus test\r\nTX (1, 0x03) 01 03 00 00 00 01\r\n"
         print(f"sample missing, using built-in ({len(plain)} B)")

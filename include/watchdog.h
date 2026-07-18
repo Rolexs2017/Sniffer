@@ -1,6 +1,6 @@
 /**
  * @file watchdog.h
- * @brief Independent Watchdog (IWDG) ~4 с.
+ * @brief Independent Watchdog (IWDG). В debug-сборке может быть выключен.
  */
 #ifndef WATCHDOG_H
 #define WATCHDOG_H

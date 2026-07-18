@@ -6,6 +6,7 @@
 #include "sniff_can.h"
 #include "xpt2046.h"
 #include "usb_msc.h"
+#include "snf_crypto.h"
 #include "main.h"
 #include <stdio.h>
 #include <string.h>
@@ -56,6 +57,10 @@ void hw_test_run(char *dst, uint16_t dst_sz)
                  usb_msc_is_active() ? "active" : "idle");
         APPEND();
     }
+
+    snprintf(line, sizeof(line), "SNF crypto: %s\n",
+             snf_selftest() ? "OK" : "FAIL");
+    APPEND();
 
     snprintf(line, sizeof(line), "I2C soft: OK<=100kHz\n");
     APPEND();

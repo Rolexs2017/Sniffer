@@ -7,8 +7,8 @@
 
 | Режим UI | Функции |
 |----------|---------|
-| **Сниффер** | Modbus / UART / I2C / CAN / OBD → лог на W25Q (`*.TXT`) |
-| **Сканер** | Активный скан I2C и Modbus-RTU |
+| **Сниффер** | Modbus / UART / I2C / CAN / OBD → лог на W25Q (`*.SNF`) |
+| **Сканер** | Активный скан I2C / Modbus / OBD → `*.SNF` / `*MAP.SNF` |
 | **USB-накопитель** | Mass Storage (TinyUSB MSC) на W25Q128, том FAT16 `SNIFFER` |
 
 - Кириллица на экране (UTF-8, шрифт 5×7)

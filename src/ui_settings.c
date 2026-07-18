@@ -50,7 +50,6 @@ void ui_settings_defaults(ui_settings_t *s)
     s->mb_scan_from = 1;
     s->mb_scan_to = 32;
     s->usb_readonly = 0;
-    s->log_plain_txt = 0; /* .SNF по умолчанию */
     s->trig_stop_frames = 0;
     s->trig_stop_ms = 0;
 }
@@ -90,7 +89,6 @@ bool ui_settings_load(ui_settings_t *s)
         s->mb_scan_to = b.mb_scan_to;
     }
     s->usb_readonly = b.usb_readonly ? 1u : 0u;
-    s->log_plain_txt = b.reserved0 ? 1u : 0u;
     s->trig_stop_frames = b.trig_stop_frames;
     s->trig_stop_ms = b.trig_stop_ms;
     return true;
@@ -110,7 +108,7 @@ bool ui_settings_save(const ui_settings_t *s)
     b.mb_scan_to = s->mb_scan_to;
     b.uart_idle_ms = s->uart_idle_ms;
     b.trig_stop_frames = s->trig_stop_frames;
-    b.reserved0 = s->log_plain_txt ? 1u : 0u;
+    b.reserved0 = 0; /* ранее log_plain_txt — запись только .SNF */
     b.trig_stop_ms = s->trig_stop_ms;
     b.x_min = s->cal.x_min;
     b.x_max = s->cal.x_max;

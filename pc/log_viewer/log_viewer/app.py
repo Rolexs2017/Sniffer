@@ -34,26 +34,25 @@ from .parsers import load_log_file, read_text
 from .parsers.base import ParseResult, Protocol
 from .decoders import decode_record
 from .decoders.can_dbc import DbcDatabase, load_dbc
-from .plugins.registry import discover_builtin_plugins, last_discover_errors
 from .widgets.filter_bar import FilterBar
 from .widgets.detail_panel import DetailPanel
 from .widgets.selectable_delegate import SelectableCellDelegate
 
 KNOWN_NAMES = (
-    "CANLOG.SNF",
-    "CANLOG.TXT",
-    "MBLOG.SNF",
-    "MBLOG.TXT",
-    "UARTLOG.SNF",
-    "UARTLOG.TXT",
-    "I2CLOG.SNF",
-    "I2CLOG.TXT",
-    "OBDLOG.SNF",
-    "OBDLOG.TXT",
+    "CAN.SNF",
+    "CAN2.SNF",
+    "MB.SNF",
+    "MB2.SNF",
+    "UART.SNF",
+    "UART2.SNF",
+    "I2C.SNF",
+    "I2C2.SNF",
+    "OBD.SNF",
+    "OBD2.SNF",
+    "ODBMAP.SNF",
+    "ODBMAP2.SNF",
     "MBMAP.SNF",
-    "MBMAP.TXT",
     "I2CMAP.SNF",
-    "I2CMAP.TXT",
 )
 
 
@@ -71,7 +70,6 @@ class MainWindow(QMainWindow):
         self._dbc: DbcDatabase | None = None
         self._settings = QSettings("Sniffer", "LogViewer")
 
-        names = discover_builtin_plugins()
         self._model = LogTableModel(self)
         self._proxy = LogFilterProxy(self)
         self._proxy.setSourceModel(self._model)
@@ -80,14 +78,7 @@ class MainWindow(QMainWindow):
         self._build_menu()
         self._build_toolbar()
         self.setStatusBar(QStatusBar(self))
-        if names:
-            self.statusBar().showMessage(f"Плагины: {', '.join(names)}")
-        else:
-            err = last_discover_errors()
-            msg = "Плагины не загружены"
-            if err:
-                msg += f" ({err[0][:80]})"
-            self.statusBar().showMessage(msg)
+        self.statusBar().showMessage("Готово")
 
         dbc_path = self._settings.value("dbc_path", "")
         if isinstance(dbc_path, str) and dbc_path and Path(dbc_path).is_file():
@@ -210,9 +201,6 @@ class MainWindow(QMainWindow):
         act_about = QAction("О программе", self)
         act_about.triggered.connect(self._about)
         help_menu.addAction(act_about)
-        act_plugins = QAction("О плагинах декодеров", self)
-        act_plugins.triggered.connect(self._about_plugins)
-        help_menu.addAction(act_plugins)
 
         # shortcuts for session nav
         act_prev = QAction(self)
@@ -284,28 +272,7 @@ class MainWindow(QMainWindow):
             "Python + PySide6 (Qt6)<br><br>"
             "Просмотр CAN / Modbus / UART / I2C / OBD и карт регистров.<br>"
             "Декодеры: Modbus PDU, OBD PID, CAN DBC.<br>"
-            "Связка TX↔RX для Modbus и OBD.",
-        )
-
-    def _about_plugins(self) -> None:
-        QMessageBox.information(
-            self,
-            "Плагины декодеров",
-            "<b>Как устроены плагины</b><br><br>"
-            "Встроенные декодеры (Modbus / OBD / DBC) всегда активны.<br>"
-            "Дополнительно можно добавить свой Python-модуль в папку "
-            "<code>log_viewer/plugins/</code>.<br><br>"
-            "Плагин регистрирует функцию "
-            "<code>decode(protocol, record) → list[str]</code> "
-            "через <code>register(имя, fn)</code>. "
-            "При старте вызывается <code>discover_builtin_plugins()</code> — "
-            "все модули в папке импортируются автоматически.<br><br>"
-            "Строки, которые вернёт плагин, попадают в нижнюю панель "
-            "в блок «Плагины».<br><br>"
-            "Пример: <code>plugins/example_echo.py</code> "
-            "(для CAN ID 0x100).<br><br>"
-            "Плагины удобны для: фирменных CAN-сигналов без DBC, "
-            "своих Modbus map’ов, редких UDS DID, пометки «интересных» кадров.",
+            "Связка TX↔RX для Modbus и OBD. Поддержка .SNF.",
         )
 
     def load_dbc_dialog(self) -> None:
@@ -436,19 +403,26 @@ class MainWindow(QMainWindow):
             p = folder / name
             if p.is_file():
                 found.append(p)
-        # also any *LOG / *MAP (.TXT / .SNF)
+        # any known sniff / map (.TXT / .SNF), включая старые *LOG
         globs = []
         for pat in ("*.TXT", "*.txt", "*.SNF", "*.snf"):
             globs.extend(sorted(folder.glob(pat)))
         for p in globs:
             up = p.name.upper()
-            if p not in found and (
-                up.endswith("LOG.TXT")
-                or up.endswith("MAP.TXT")
-                or up.endswith("LOG.SNF")
-                or up.endswith("MAP.SNF")
-            ):
-                found.append(p)
+            stem = p.stem.upper()
+            if p not in found and up.endswith((".TXT", ".SNF")):
+                known = (
+                    stem in (
+                        "CAN", "CAN2", "MB", "MB2", "UART", "UART2",
+                        "I2C", "I2C2", "OBD", "OBD2", "ODBMAP", "ODBMAP2",
+                        "MBMAP", "I2CMAP",
+                    )
+                    or stem.startswith((
+                        "CANLOG", "MBLOG", "UARTLOG", "I2CLOG", "OBDLOG", "OBDSCA",
+                    ))
+                )
+                if known:
+                    found.append(p)
         for p in found:
             item = QListWidgetItem(p.name)
             item.setData(Qt.UserRole, str(p))

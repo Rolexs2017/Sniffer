@@ -56,13 +56,14 @@ static uint8_t  s_ro_seek_valid;
 
 static uint8_t  s_ro_secbuf[STORAGE_MSC_BLOCK_SIZE];
 
-/* Стемы логов/карт (без расширения) — seed создаёт и .SNF, и .TXT */
+/* Стемы логов/карт (без расширения) — seed создаёт пустые .SNF */
 static const char *const s_log_stems[] = {
-    "MBLOG",
-    "UARTLOG",
-    "I2CLOG",
-    "CANLOG",
-    "OBDLOG",
+    "MB",
+    "UART",
+    "I2C",
+    "CAN",
+    "OBD",
+    "ODBMAP",
     "I2CMAP",
     "MBMAP",
 };
@@ -72,6 +73,7 @@ static uint8_t     s_snf_active;
 static snf_header_t s_snf_hdr;
 static uint8_t     s_snf_key[SNF_KEY_SIZE];
 static uint32_t    s_snf_plain; /* байт plaintext уже записано */
+static char        s_open_name[13]; /* текущее 8.3 имя открытого лога */
 
 static bool log_ensure_cluster(void);
 static bool log_truncate_open(void);
@@ -79,6 +81,7 @@ static bool write_raw_direct(const void *data, uint16_t len);
 static void snf_fill_iv(uint8_t iv[SNF_IV_SIZE]);
 static bool snf_flush_header(bool restore_pos);
 static bool snf_load_existing_header(void);
+static bool log_do_rollover(void);
 
 static void put_u16(uint8_t *p, uint16_t v)
 {
@@ -532,20 +535,43 @@ bool storage_log_clear_all(void)
         if (!delete_by_name11(name11)) {
             return false;
         }
+        /* старые .TXT (если остались) */
         snf_build_name(name, s_log_stems[i], true);
         parse_name_83(name, name11);
-        if (!delete_by_name11(name11)) {
-            return false;
+        (void)delete_by_name11(name11);
+        /* архивы *2 (MB2 / UART2 / …) */
+        {
+            char stem2[9];
+            size_t n = strlen(s_log_stems[i]);
+            if (n >= 8u) {
+                memcpy(stem2, s_log_stems[i], 7u);
+                stem2[7] = '2';
+                stem2[8] = 0;
+            } else {
+                snprintf(stem2, sizeof(stem2), "%s2", s_log_stems[i]);
+            }
+            snf_build_name(name, stem2, false);
+            parse_name_83(name, name11);
+            (void)delete_by_name11(name11);
+            snf_build_name(name, stem2, true);
+            parse_name_83(name, name11);
+            (void)delete_by_name11(name11);
         }
     }
     /* Старые архивы ротации (до отключения) — подчистить, если есть */
     {
         static const char *const legacy[] = {
-            "MBLOG1.TXT", "MBLOG2.TXT", "MBLOG3.TXT",
-            "UARTLO1.TXT", "UARTLO2.TXT", "UARTLO3.TXT",
-            "I2CLOG1.TXT", "I2CLOG2.TXT", "I2CLOG3.TXT",
-            "CANLOG1.TXT", "CANLOG2.TXT", "CANLOG3.TXT",
-            "OBDLOG1.TXT", "OBDLOG2.TXT", "OBDLOG3.TXT",
+            "MBLOG.TXT", "MBLOG.SNF", "MBLOG1.TXT", "MBLOG2.TXT", "MBLOG3.TXT",
+            "MBLOG2.SNF",
+            "UARTLOG.TXT", "UARTLOG.SNF", "UARTLO1.TXT", "UARTLO2.TXT", "UARTLO3.TXT",
+            "UARTLOG2.TXT", "UARTLOG2.SNF",
+            "I2CLOG.TXT", "I2CLOG.SNF", "I2CLOG1.TXT", "I2CLOG2.TXT", "I2CLOG3.TXT",
+            "I2CLOG2.SNF",
+            "CANLOG.TXT", "CANLOG.SNF", "CANLOG1.TXT", "CANLOG2.TXT", "CANLOG3.TXT",
+            "CANLOG2.SNF",
+            "OBDLOG.TXT", "OBDLOG.SNF", "OBDLOG1.TXT", "OBDLOG2.TXT", "OBDLOG3.TXT",
+            "OBDLOG2.SNF",
+            "OBDSCA.TXT", "OBDSCA.SNF", "OBDSCA2.TXT", "OBDSCA2.SNF",
         };
         for (unsigned i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++) {
             char name11[11];
@@ -568,11 +594,6 @@ bool storage_log_seed_empty(void)
         char name[13];
         watchdog_kick();
         snf_build_name(name, s_log_stems[i], false);
-        if (!storage_log_begin(name) || !storage_log_end()) {
-            return false;
-        }
-        watchdog_kick();
-        snf_build_name(name, s_log_stems[i], true);
         if (!storage_log_begin(name) || !storage_log_end()) {
             return false;
         }
@@ -688,6 +709,18 @@ bool storage_log_begin(const char *name_8_3)
     s_log.committed_size = s_log.file_size;
     s_snf_active = 0;
     s_snf_plain = 0;
+    {
+        /* нормализованное имя для ROLLOVER */
+        int n = 0;
+        for (int i = 0; i < 8 && name11[i] != ' '; i++) {
+            s_open_name[n++] = name11[i];
+        }
+        s_open_name[n++] = '.';
+        for (int i = 8; i < 11 && name11[i] != ' '; i++) {
+            s_open_name[n++] = name11[i];
+        }
+        s_open_name[n] = 0;
+    }
     if (snf_name_is_snf(name_8_3)) {
         s_snf_active = 1;
         if (s_log.file_size == 0u) {
@@ -917,6 +950,82 @@ static bool write_raw_direct(const void *data, uint16_t len)
     return true;
 }
 
+static bool rollover_alt_name(const char *cur, char out[13])
+{
+    char stem[9];
+    char ext[4];
+    const char *dot;
+    size_t sl;
+
+    if (!cur || !out) {
+        return false;
+    }
+    dot = strrchr(cur, '.');
+    if (!dot || dot == cur) {
+        return false;
+    }
+    sl = (size_t)(dot - cur);
+    if (sl == 0u || sl > 8u) {
+        return false;
+    }
+    memcpy(stem, cur, sl);
+    stem[sl] = 0;
+    {
+        size_t el = strlen(dot + 1);
+        if (el == 0u || el > 3u) {
+            return false;
+        }
+        memcpy(ext, dot + 1, el + 1u);
+    }
+    if (sl >= 2u && stem[sl - 1u] == '2') {
+        stem[sl - 1u] = 0;
+    } else if (sl < 8u) {
+        stem[sl] = '2';
+        stem[sl + 1u] = 0;
+    } else {
+        stem[7] = '2';
+        stem[8] = 0;
+    }
+    snprintf(out, 13, "%s.%s", stem, ext);
+    return true;
+}
+
+/** Закрыть текущий файл и открыть парный *2 (или обратно) с маркером # ROLLOVER. */
+static bool log_do_rollover(void)
+{
+    char prev[13];
+    char next[13];
+    char marker[80];
+    char name11[11];
+
+    snprintf(prev, sizeof(prev), "%s", s_open_name);
+    if (!rollover_alt_name(prev, next)) {
+        return false;
+    }
+    if (s_snf_active) {
+        if (!snf_flush_header(true)) {
+            return false;
+        }
+    }
+    if (!dir_update_size() || !storage_msc_sync()) {
+        return false;
+    }
+    s_log.open = 0;
+    s_snf_active = 0;
+    s_snf_plain = 0;
+
+    if (parse_name_83(next, name11)) {
+        (void)delete_by_name11(name11);
+        (void)storage_msc_sync();
+    }
+    /* begin: owner=LOGGING уже есть → release+reacquire внутри begin */
+    if (!storage_log_begin(next)) {
+        return false;
+    }
+    snprintf(marker, sizeof(marker), "# ROLLOVER from=%s\r\n", prev);
+    return storage_log_write_direct(marker, (uint16_t)strlen(marker));
+}
+
 bool storage_log_write_direct(const void *data, uint16_t len)
 {
     const uint8_t *p = (const uint8_t *)data;
@@ -924,48 +1033,46 @@ bool storage_log_write_direct(const void *data, uint16_t len)
         return false;
     }
 
-    if (s_snf_active) {
-        if (s_snf_plain >= STORAGE_LOG_MAX_BYTES) {
-            if (!log_truncate_open()) {
+    while (len > 0) {
+        uint32_t used = s_snf_active ? s_snf_plain : s_log.file_size;
+        if (used >= STORAGE_LOG_MAX_BYTES) {
+            if (!log_do_rollover()) {
                 return false;
             }
-            {
-                uint8_t iv[SNF_IV_SIZE];
-                snf_fill_iv(iv);
-                snf_header_init(&s_snf_hdr, 0, iv);
-                snf_derive_key(s_snf_hdr.uid, s_snf_key);
-                s_snf_plain = 0;
-                if (!snf_flush_header(false)) {
-                    return false;
-                }
-            }
+            used = s_snf_active ? s_snf_plain : s_log.file_size;
         }
-        while (len > 0) {
-            uint8_t buf[256];
-            uint16_t n = (len > 256u) ? 256u : len;
-            if ((s_snf_plain + n) > STORAGE_LOG_MAX_BYTES) {
-                n = (uint16_t)(STORAGE_LOG_MAX_BYTES - s_snf_plain);
-                if (n == 0u) {
-                    break;
-                }
+
+        uint32_t room = STORAGE_LOG_MAX_BYTES - used;
+        uint16_t n = len;
+        if ((uint32_t)n > room) {
+            n = (uint16_t)room;
+        }
+        if (n > 256u) {
+            n = 256u;
+        }
+        if (n == 0u) {
+            if (!log_do_rollover()) {
+                return false;
             }
+            continue;
+        }
+
+        if (s_snf_active) {
+            uint8_t buf[256];
             snf_aes_ctr_crypt(s_snf_key, s_snf_hdr.iv, s_snf_plain, p, buf, n);
             if (!write_raw_direct(buf, n)) {
                 return false;
             }
             s_snf_plain += n;
-            p += n;
-            len = (uint16_t)(len - n);
+        } else {
+            if (!write_raw_direct(p, n)) {
+                return false;
+            }
         }
-        return true;
+        p += n;
+        len = (uint16_t)(len - n);
     }
-
-    if (s_log.file_size >= STORAGE_LOG_MAX_BYTES) {
-        if (!log_truncate_open()) {
-            return false;
-        }
-    }
-    return write_raw_direct(data, len);
+    return true;
 }
 
 bool storage_log_write(const void *data, uint16_t len)

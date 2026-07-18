@@ -3,15 +3,10 @@
  * @brief AES-128-CTR + заголовок SNF1.
  */
 #include "snf_crypto.h"
+#include "sniffer_config.h"
 #include "stm32f4xx_hal.h"
 #include <stdio.h>
 #include <string.h>
-
-#ifndef SNF_CRYPTO_SECRET_BYTES
-#define SNF_CRYPTO_SECRET_BYTES \
-    0x53u, 0x4Eu, 0x49u, 0x46u, 0x46u, 0x45u, 0x52u, 0x21u, \
-    0xA5u, 0x5Au, 0xC3u, 0x3Cu, 0x12u, 0x34u, 0x56u, 0x78u
-#endif
 
 static const uint8_t s_secret[16] = { SNF_CRYPTO_SECRET_BYTES };
 
@@ -337,6 +332,32 @@ bool snf_decrypt_blob(const uint8_t *file, uint32_t file_sz,
     snf_aes_ctr_crypt(key, h.iv, 0, file + SNF_HEADER_SIZE, plain_out, h.plain_len);
     if (plain_len_out) {
         *plain_len_out = h.plain_len;
+    }
+    return true;
+}
+
+bool snf_selftest(void)
+{
+    uint8_t uid[SNF_UID_SIZE];
+    uint8_t iv[SNF_IV_SIZE];
+    uint8_t key[SNF_KEY_SIZE];
+    uint8_t plain[16];
+    uint8_t cipher[16];
+    uint8_t back[16];
+    static const char kmsg[] = "SNF-SELFTEST-OK!";
+
+    snf_read_mcu_uid(uid);
+    memset(iv, 0x5Au, SNF_IV_SIZE);
+    memcpy(plain, kmsg, 16);
+    snf_derive_key(uid, key);
+    snf_aes_ctr_crypt(key, iv, 0, plain, cipher, 16);
+    snf_aes_ctr_crypt(key, iv, 0, cipher, back, 16);
+    if (memcmp(plain, back, 16) != 0) {
+        return false;
+    }
+    /* ciphertext должен отличаться от plaintext */
+    if (memcmp(plain, cipher, 16) == 0) {
+        return false;
     }
     return true;
 }

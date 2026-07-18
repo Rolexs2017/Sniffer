@@ -13,6 +13,7 @@
 #include "sniff_can.h"
 #include "scan_i2c.h"
 #include "scan_modbus.h"
+#include "scan_obd.h"
 #include "mb_rtu.h"
 #include "frame_proto.h"
 #include "usb_msc.h"
@@ -51,6 +52,7 @@ typedef enum {
     UI_SCAN_MB,
     UI_SCAN_MB_LIST,
     UI_SCAN_MB_MAP,
+    UI_SCAN_OBD,
     UI_USB,
     UI_SETTINGS,
     UI_CAL,
@@ -117,8 +119,8 @@ static const btn_t s_set_test   = { 10, 120, 145, 28, "Тест" };
 static const btn_t s_set_idle   = { 165, 120, 145, 28, NULL };
 static const btn_t s_set_scan   = { 10, 152, 145, 28, NULL };
 static const btn_t s_set_usb_ro = { 165, 152, 145, 28, NULL };
-static const btn_t s_set_trig   = { 10, 184, 145, 28, NULL };
-static const btn_t s_set_logfmt = { 165, 184, 145, 28, NULL };
+static const btn_t s_set_trig   = { 10, 184, 300, 28, NULL };
+/* s_set_logfmt убран — запись только .SNF */
 static const btn_t s_aux_back   = { 10, 200, 300, 32, "Назад" };
 
 static const btn_t s_sniff_can  = { 10,  40, 145, 36, "CAN" };
@@ -148,9 +150,22 @@ static const btn_t s_run_clear = { 238, 40, 72, 32, "Сбр" };
 #define SNIFF_LOG_LINE_H      18u
 #define SNIFF_LOG_SCALE       2u
 
-static const btn_t s_menu_i2c = { 10,  48, 300, 44, "I2C" };
-static const btn_t s_menu_mb  = { 10, 100, 300, 44, "Modbus RTU" };
-static const btn_t s_menu_back = { 10, 152, 300, 36, "Назад" };
+static const btn_t s_menu_i2c = { 10,  40, 300, 36, "I2C" };
+static const btn_t s_menu_mb  = { 10,  80, 300, 36, "Modbus RTU" };
+static const btn_t s_menu_obd = { 10, 120, 300, 36, "OBD" };
+static const btn_t s_menu_back = { 10, 164, 300, 32, "Назад" };
+
+/* Сканер OBD */
+static const btn_t s_sobd_rate = { 10,  40, 300, 28, NULL };
+static const btn_t s_sobd_m01  = { 10,  72, 56, 28, "01" };
+static const btn_t s_sobd_m03  = { 70,  72, 56, 28, "03" };
+static const btn_t s_sobd_m07  = { 130, 72, 56, 28, "07" };
+static const btn_t s_sobd_m0a  = { 190, 72, 56, 28, "0A" };
+static const btn_t s_sobd_m09  = { 250, 72, 60, 28, "09" };
+static const btn_t s_sobd_run  = { 10, 104, 145, 28, "Старт" };
+static const btn_t s_sobd_stop = { 165, 104, 145, 28, "Стоп" };
+static const btn_t s_sobd_clr  = { 10, 136, 145, 28, "Очист.DTC" };
+static const btn_t s_sobd_back = { 165, 136, 145, 28, "Назад" };
 
 static const btn_t s_i2c_scan = { 10,  48, 300, 40, "Сканировать" };
 static const btn_t s_i2c_back = { 10,  96, 300, 36, "Назад" };
@@ -207,20 +222,20 @@ static const btn_t s_log_back = { 234, 200, 76, 32, "Назад" };
 static uint8_t s_log_view_chunk[LOG_VIEW_CHUNK];
 
 static const char *const s_log_names[] = {
-    "MBLOG.SNF",
-    "MBLOG.TXT",
-    "UARTLOG.SNF",
-    "UARTLOG.TXT",
-    "I2CLOG.SNF",
-    "I2CLOG.TXT",
-    "CANLOG.SNF",
-    "CANLOG.TXT",
-    "OBDLOG.SNF",
-    "OBDLOG.TXT",
+    "MB.SNF",
+    "MB2.SNF",
+    "UART.SNF",
+    "UART2.SNF",
+    "I2C.SNF",
+    "I2C2.SNF",
+    "CAN.SNF",
+    "CAN2.SNF",
+    "OBD.SNF",
+    "OBD2.SNF",
+    "ODBMAP.SNF",
+    "ODBMAP2.SNF",
     "I2CMAP.SNF",
-    "I2CMAP.TXT",
     "MBMAP.SNF",
-    "MBMAP.TXT",
 };
 #define LOG_FILE_COUNT  (sizeof(s_log_names) / sizeof(s_log_names[0]))
 
@@ -246,9 +261,14 @@ static char s_sc_run_lbl[12];
 static char s_sc_trig_lbl[12];
 static char s_gn_run_lbl[12];
 static uint32_t s_scope_last_draw_ms;
-static uint8_t s_scan_sel; /* KEY: 0=I2C 1=MB на меню сканера */
+static uint8_t s_scan_sel; /* KEY: 0=I2C 1=MB 2=OBD */
 static uint8_t s_sniff_sel; /* KEY: 0..4 CAN/UART/Modbus/I2C/OBD */
 static uint8_t s_usb_confirm; /* 0=нет 1=формат 2=очистка логов */
+static uint8_t s_sobd_confirm; /* 1=очистка DTC */
+static uint8_t s_sobd_modes;   /* SCAN_OBD_MODE_* без 04 */
+static uint8_t s_sobd_active;  /* сессия скана открыта */
+static char    s_sobd_rate_lbl[16];
+static char    s_sobd_prog[40];
 static uint8_t s_log_list_sel;
 static uint8_t s_log_list_page;
 static uint8_t s_log_file_idx;
@@ -297,14 +317,13 @@ static char s_set_idle_lbl[24];
 static char s_set_scan_lbl[24];
 static char s_set_usb_lbl[24];
 static char s_set_trig_lbl[32];
-static char s_set_logfmt_lbl[24];
 static char s_obd_live[40];
 static ui_settings_t s_settings;
 
-/** Имя лога/карты 8.3 по режиму SNF/TXT из настроек. */
+/** Имя лога/карты 8.3 — всегда .SNF. */
 static void log_name_active(char out[13], const char *stem)
 {
-    snf_build_name(out, stem, s_settings.log_plain_txt != 0u);
+    snf_build_name(out, stem, false);
 }
 
 static const uint8_t s_bl_levels[] = { 20u, 40u, 60u, 80u, 100u };
@@ -477,6 +496,8 @@ static void redraw_sniff_obd(void);
 static void redraw_scan_menu(void);
 static void redraw_scan_i2c(void);
 static void redraw_scan_mb(void);
+static void redraw_scan_obd(void);
+static void scan_obd_ui_stop(void);
 static void redraw_scan_dev_list(bool i2c);
 static void redraw_scan_map(bool i2c);
 static void redraw_usb(void);
@@ -524,6 +545,9 @@ static void sniff_ui_stop_all(void)
     }
     if (s_obd_running) {
         obd_sniff_stop();
+    }
+    if (s_sobd_active) {
+        scan_obd_ui_stop();
     }
     sniff_app_set_channels(0);
 }
@@ -881,7 +905,7 @@ static void mb_sniff_start(void)
         sniff_ui_stop_all();
         {
             char logn[13];
-            log_name_active(logn, "MBLOG");
+            log_name_active(logn, "MB");
             if (!ui_session_begin(logn, "Modbus", p)) {
                 cap_session_begin();
                 {
@@ -1071,7 +1095,7 @@ static void ua_sniff_start(void)
         sniff_ui_stop_all();
         {
             char logn[13];
-            log_name_active(logn, "UARTLOG");
+            log_name_active(logn, "UART");
             if (!ui_session_begin(logn, "UART", p)) {
                 set_status("ошибка файла лога");
                 return;
@@ -1277,7 +1301,7 @@ static void i2_sniff_start(void)
         sniff_ui_stop_all();
         {
             char logn[13];
-            log_name_active(logn, "I2CLOG");
+            log_name_active(logn, "I2C");
             if (!ui_session_begin(logn, "I2C", p)) {
                 /* Живой экран без файла — опрос шины не нужен для старта */
                 cap_session_begin();
@@ -1483,7 +1507,7 @@ static void can_sniff_start(void)
         char p[40];
         char logn[13];
         snprintf(p, sizeof(p), "%s filt=%s", s_can_rate_lbl, s_can_filt_lbl);
-        log_name_active(logn, "CANLOG");
+        log_name_active(logn, "CAN");
         if (!ui_session_begin(logn, "CAN", p)) {
             set_status("ошибка файла лога");
             return;
@@ -1768,7 +1792,7 @@ static void obd_sniff_start(void)
         char p[40];
         char logn[13];
         snprintf(p, sizeof(p), "%s filt=%s", s_obd_rate_lbl, s_obd_filt_lbl);
-        log_name_active(logn, "OBDLOG");
+        log_name_active(logn, "OBD");
         if (!ui_session_begin(logn, "OBD/UDS", p)) {
             set_status("ошибка файла лога");
             return;
@@ -1965,6 +1989,9 @@ static void go_sniff_iface(sniff_iface_t iface)
 
 static void go_scan_menu(void)
 {
+    if (s_sobd_active) {
+        scan_obd_ui_stop();
+    }
     s_screen = UI_SCAN_MENU;
     redraw_scan_menu();
 }
@@ -1982,6 +2009,130 @@ static void go_scan_mb(void)
     sync_mb_settings_from_app();
     snprintf(s_result, sizeof(s_result), "—");
     redraw_scan_mb();
+}
+
+static void update_sobd_rate_lbl(void)
+{
+    uint32_t r = s_can_rates[s_obd_rate_idx];
+    if (r >= 1000000u) {
+        snprintf(s_sobd_rate_lbl, sizeof(s_sobd_rate_lbl), "bitrate 1M");
+    } else {
+        snprintf(s_sobd_rate_lbl, sizeof(s_sobd_rate_lbl), "bitrate %luk",
+                 (unsigned long)(r / 1000u));
+    }
+}
+
+static void scan_obd_line_cb(const char *line)
+{
+    char live[SNIFF_LOG_COLS];
+    if (!line) {
+        return;
+    }
+    snprintf(live, sizeof(live), "%s", line);
+    sniff_ui_log_push(&s_sniff_log, live);
+    if (storage_log_is_open()) {
+        char body[160];
+        snprintf(body, sizeof(body), "%s\r\n", line);
+        ui_session_flog_line(body);
+    }
+}
+
+static void scan_obd_ui_stop(void)
+{
+    scan_obd_stop();
+    sniff_can_set_frame_hook(NULL);
+    (void)sniff_can_set_opmode(SNIFF_CAN_MODE_LISTEN);
+    (void)storage_log_end();
+    sniff_app_set_channels(0);
+    s_sobd_active = 0;
+    s_sobd_confirm = 0;
+}
+
+static void scan_obd_ui_finish_if_done(void)
+{
+    scan_obd_state_t st = scan_obd_state();
+    if (!s_sobd_active) {
+        return;
+    }
+    if (st == SCAN_OBD_RUNNING) {
+        return;
+    }
+    (void)storage_log_end();
+    sniff_app_set_channels(0);
+    (void)sniff_can_set_opmode(SNIFF_CAN_MODE_LISTEN);
+    sniff_can_set_frame_hook(NULL);
+    s_sobd_active = 0;
+    if (s_screen == UI_SCAN_OBD) {
+        redraw_scan_obd();
+        if (st == SCAN_OBD_DONE) {
+            set_status(scan_obd_progress_pct() ? "скан завершён" : "скан завершён");
+        } else if (st == SCAN_OBD_ERROR) {
+            set_status("ошибка скана");
+        } else {
+            set_status("остановлено");
+        }
+    }
+}
+
+static bool scan_obd_ui_start(uint8_t mask)
+{
+    char p[40];
+    char logn[13];
+
+    if (usb_msc_is_active()) {
+        set_status("сначала выйди из USB");
+        return false;
+    }
+    if (mask == 0) {
+        set_status("выберите Mode");
+        return false;
+    }
+    sniff_ui_stop_all();
+    settings_apply();
+    apply_obd_settings();
+    update_sobd_rate_lbl();
+    sniff_ui_log_clear(&s_sniff_log, NULL);
+    {
+        char rs[12];
+        uint32_t r = s_can_rates[s_obd_rate_idx];
+        if (r >= 1000000u) {
+            snprintf(rs, sizeof(rs), "1M");
+        } else {
+            snprintf(rs, sizeof(rs), "%luk", (unsigned long)(r / 1000u));
+        }
+        snprintf(p, sizeof(p), "%s scan", rs);
+    }
+    log_name_active(logn, "ODBMAP");
+    if (!ui_session_begin(logn, "OBD/UDS", p)) {
+        set_status("ошибка файла лога");
+        return false;
+    }
+    scan_obd_set_line_fn(scan_obd_line_cb);
+    sniff_app_set_channels(SNIFF_CH_CAN);
+    if (!scan_obd_begin(mask, s_can_rates[s_obd_rate_idx])) {
+        (void)storage_log_end();
+        sniff_app_set_channels(0);
+        char st[40];
+        scan_obd_status_text(st, sizeof(st));
+        set_status(st[0] ? st : "старт OBD fail");
+        return false;
+    }
+    s_sobd_active = 1;
+    return true;
+}
+
+static void go_scan_obd(void)
+{
+    s_screen = UI_SCAN_OBD;
+    s_sobd_confirm = 0;
+    if (s_sobd_modes == 0) {
+        s_sobd_modes = (uint8_t)(SCAN_OBD_MODE_01 | SCAN_OBD_MODE_03 | SCAN_OBD_MODE_09);
+    }
+    if (s_obd_rate_idx >= CAN_RATE_COUNT) {
+        s_obd_rate_idx = 1;
+    }
+    update_sobd_rate_lbl();
+    redraw_scan_obd();
 }
 
 static void go_scan_i2c_list(void)
@@ -2109,7 +2260,7 @@ static void map_sniff_toggle(bool i2c)
         cap_disarm();
         redraw_scan_map(true);
         if (s_i2_running) {
-            set_status(storage_log_is_open() ? "sniff → I2CLOG" : "sniff live");
+            set_status(storage_log_is_open() ? "sniff → I2C" : "sniff live");
         }
         /* иначе оставляем статус из i2_sniff_start (USB / ошибка файла) */
     } else {
@@ -2123,7 +2274,7 @@ static void map_sniff_toggle(bool i2c)
         cap_disarm();
         redraw_scan_map(false);
         if (s_mb_running) {
-            set_status(storage_log_is_open() ? "sniff → MBLOG" : "sniff live");
+            set_status(storage_log_is_open() ? "sniff → MB" : "sniff live");
         }
     }
 }
@@ -2540,10 +2691,17 @@ static void do_usb_format(void)
     ili9341_draw_str(16, 104, "Подождите...", COLOR_YELLOW, COLOR_BLACK, 1);
     led_blink(1);
     bool ok = usb_msc_format_disk();
+    bool snf_ok = snf_selftest();
     s_usb_confirm = 0;
     redraw_usb();
-    set_status(ok ? "Формат OK, логи созданы" : "Ошибка формата");
-    led_blink(ok ? 2 : 4);
+    if (!ok) {
+        set_status("Ошибка формата");
+    } else if (!snf_ok) {
+        set_status("Формат OK, SNF FAIL");
+    } else {
+        set_status("Формат OK, SNF OK");
+    }
+    led_blink(ok && snf_ok ? 2 : 4);
 }
 
 static void do_usb_clear_logs(void)
@@ -2607,8 +2765,6 @@ static void update_settings_labels(void)
              s_settings.usb_readonly ? "RO" : "RW");
     snprintf(s_set_trig_lbl, sizeof(s_set_trig_lbl), "Tr %u/%u",
              (unsigned)s_settings.trig_stop_frames, (unsigned)s_settings.trig_stop_ms);
-    snprintf(s_set_logfmt_lbl, sizeof(s_set_logfmt_lbl), "Лог %s",
-             s_settings.log_plain_txt ? "TXT" : "SNF");
 }
 
 static void apply_bl_idx(void)
@@ -2725,7 +2881,6 @@ static void redraw_settings(void)
     draw_mb_setting_btn(&s_set_scan, s_set_scan_lbl, COLOR_BLUE);
     draw_mb_setting_btn(&s_set_usb_ro, s_set_usb_lbl, COLOR_BLUE);
     draw_mb_setting_btn(&s_set_trig, s_set_trig_lbl, COLOR_BLUE);
-    draw_mb_setting_btn(&s_set_logfmt, s_set_logfmt_lbl, COLOR_BLUE);
     draw_button(&s_set_back, COLOR_DKGRAY, COLOR_WHITE);
     set_status("настройки сохраняются при выходе");
 }
@@ -3049,7 +3204,7 @@ static void redraw_sniff_mb(void)
         draw_mb_setting_btn(&s_smb_run, s_smb_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: MBLOG.SNF/.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: MB.SNF  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
         mb_log_draw();
         set_status("настрой и Старт");
     }
@@ -3070,7 +3225,7 @@ static void redraw_sniff_uart(void)
         draw_mb_setting_btn(&s_smb_run, s_ua_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: UARTLOG.SNF/.TXT  PA3 RX", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: UART.SNF  PA3 RX", COLOR_GRAY, COLOR_BLACK, 1);
         ua_log_draw();
         set_status("настрой и Старт");
     }
@@ -3091,7 +3246,7 @@ static void redraw_sniff_i2c(void)
         draw_mb_setting_btn(&s_smb_run, s_i2_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: I2CLOG.SNF/.TXT  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: I2C.SNF  >TX <RX", COLOR_GRAY, COLOR_BLACK, 1);
         i2_log_draw();
         set_status("фильтр / adr / Старт");
     }
@@ -3112,7 +3267,7 @@ static void redraw_sniff_can(void)
         draw_mb_setting_btn(&s_smb_run, s_can_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: CANLOG.SNF/.TXT  MCP2515", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: CAN.SNF  MCP2515", COLOR_GRAY, COLOR_BLACK, 1);
         can_log_draw();
         set_status("bitrate / фильтр / Старт");
     }
@@ -3135,7 +3290,7 @@ static void redraw_sniff_obd(void)
         draw_mb_setting_btn(&s_smb_run, s_obd_run_lbl, COLOR_GREEN);
         draw_mb_setting_btn(&s_smb_filt, cap_filter_mode_label(), COLOR_ORANGE);
         draw_button(&s_smb_back, COLOR_DKGRAY, COLOR_WHITE);
-        ili9341_draw_str(8, 122, "лог: OBDLOG.SNF/.TXT  ISO-TP+UDS", COLOR_GRAY, COLOR_BLACK, 1);
+        ili9341_draw_str(8, 122, "лог: OBD.SNF  ISO-TP+UDS", COLOR_GRAY, COLOR_BLACK, 1);
         obd_log_draw();
         set_status("bitrate / OBD|все / Старт");
     }
@@ -3147,8 +3302,58 @@ static void redraw_scan_menu(void)
     draw_header("Сканер");
     draw_button(&s_menu_i2c, (s_scan_sel == 0) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_menu_mb,  (s_scan_sel == 1) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_menu_obd, (s_scan_sel == 2) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_menu_back, COLOR_DKGRAY, COLOR_WHITE);
     set_status("KEY: выбор / коротко: вход");
+}
+
+static void draw_sobd_mode_btn(const btn_t *b, uint8_t bit)
+{
+    bool on = (s_sobd_modes & bit) != 0;
+    draw_button(b, on ? COLOR_ORANGE : COLOR_DKGRAY, COLOR_WHITE);
+}
+
+static void redraw_scan_obd(void)
+{
+    update_sobd_rate_lbl();
+    ili9341_fill(COLOR_BLACK);
+    draw_header("Сканер OBD");
+
+    if (s_sobd_confirm) {
+        ili9341_draw_str(16, 60, "Очистить DTC (Mode 04)?", COLOR_YELLOW, COLOR_BLACK, 1);
+        ili9341_draw_str(16, 80, "Необратимо для ECU", COLOR_GRAY, COLOR_BLACK, 1);
+        draw_button(&s_btn_yes, COLOR_RED, COLOR_WHITE);
+        draw_button(&s_btn_no, COLOR_DKGRAY, COLOR_WHITE);
+        set_status("Да = Mode04 / Нет = отмена");
+        return;
+    }
+
+    draw_mb_setting_btn(&s_sobd_rate, s_sobd_rate_lbl,
+                        s_sobd_active ? COLOR_DKGRAY : COLOR_BLUE);
+    draw_sobd_mode_btn(&s_sobd_m01, SCAN_OBD_MODE_01);
+    draw_sobd_mode_btn(&s_sobd_m03, SCAN_OBD_MODE_03);
+    draw_sobd_mode_btn(&s_sobd_m07, SCAN_OBD_MODE_07);
+    draw_sobd_mode_btn(&s_sobd_m0a, SCAN_OBD_MODE_0A);
+    draw_sobd_mode_btn(&s_sobd_m09, SCAN_OBD_MODE_09);
+    draw_button(&s_sobd_run, s_sobd_active ? COLOR_DKGRAY : COLOR_GREEN, COLOR_WHITE);
+    draw_button(&s_sobd_stop, s_sobd_active ? COLOR_ORANGE : COLOR_DKGRAY, COLOR_WHITE);
+    draw_button(&s_sobd_clr, s_sobd_active ? COLOR_DKGRAY : COLOR_RED, COLOR_WHITE);
+    draw_button(&s_sobd_back, COLOR_DKGRAY, COLOR_WHITE);
+
+    {
+        char st[40];
+        uint8_t pct = scan_obd_progress_pct();
+        scan_obd_status_text(st, sizeof(st));
+        if (s_sobd_active) {
+            snprintf(s_sobd_prog, sizeof(s_sobd_prog), "%u%% %s",
+                     (unsigned)pct, st[0] ? st : "");
+        } else {
+            snprintf(s_sobd_prog, sizeof(s_sobd_prog), "лог: ODBMAP  Mode галочки");
+        }
+        ili9341_draw_str(8, 168, s_sobd_prog, COLOR_YELLOW, COLOR_BLACK, 1);
+    }
+    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_OBD, 184u, 2u);
+    set_status(s_sobd_active ? "скан…" : "Mode / Старт / Очист.DTC");
 }
 
 static void redraw_scan_i2c(void)
@@ -3492,7 +3697,7 @@ static void do_map_read_i2c(void)
         s_map_len = len;
         s_map_have = 1;
         if (map_save_i2c()) {
-            set_status("сохранено I2CMAP.TXT");
+            set_status("сохранено I2CMAP.SNF");
         } else {
             set_status("дамп OK, файл FAIL");
         }
@@ -3528,7 +3733,7 @@ static void do_map_read_mb(void)
         s_map_len = qty;
         s_map_have = 1;
         if (map_save_mb()) {
-            set_status("сохранено MBMAP.TXT");
+            set_status("сохранено MBMAP.SNF");
         } else {
             set_status("дамп OK, файл FAIL");
         }
@@ -3870,13 +4075,30 @@ static void handle_key(void)
             } else if (s_screen == UI_SCAN_MENU) {
                 if (s_scan_sel == 0) {
                     go_scan_i2c();
-                } else {
+                } else if (s_scan_sel == 1) {
                     go_scan_mb();
+                } else {
+                    go_scan_obd();
                 }
             } else if (s_screen == UI_SCAN_I2C) {
                 do_scan_i2c();
             } else if (s_screen == UI_SCAN_MB) {
                 do_scan_modbus();
+            } else if (s_screen == UI_SCAN_OBD) {
+                if (s_sobd_confirm) {
+                    if (scan_obd_ui_start(SCAN_OBD_MODE_04)) {
+                        s_sobd_confirm = 0;
+                        redraw_scan_obd();
+                    }
+                } else if (!s_sobd_active) {
+                    if (scan_obd_ui_start(s_sobd_modes)) {
+                        redraw_scan_obd();
+                    }
+                } else {
+                    scan_obd_ui_stop();
+                    redraw_scan_obd();
+                    set_status("остановлено");
+                }
             } else if (s_screen == UI_SCAN_I2C_LIST || s_screen == UI_SCAN_MB_LIST) {
                 uint8_t idx = (uint8_t)(s_scan_list_page * 5u);
                 if (idx < s_scan_found_n) {
@@ -3919,10 +4141,11 @@ static void handle_key(void)
                 go_sniff_menu();
                 led_blink(2);
             } else if (s_screen == UI_SCAN_MENU) {
-                s_scan_sel = (uint8_t)((s_scan_sel + 1u) % 2u);
+                s_scan_sel = (uint8_t)((s_scan_sel + 1u) % 3u);
                 redraw_scan_menu();
                 led_blink(3);
-            } else if (s_screen == UI_SCAN_I2C || s_screen == UI_SCAN_MB) {
+            } else if (s_screen == UI_SCAN_I2C || s_screen == UI_SCAN_MB ||
+                       s_screen == UI_SCAN_OBD) {
                 go_scan_menu();
                 led_blink(2);
             } else if (s_screen == UI_SCAN_I2C_MAP) {
@@ -4105,9 +4328,6 @@ static void handle_touch(uint16_t x, uint16_t y)
             redraw_settings();
         } else if (hit(&s_set_trig, x, y)) {
             cycle_trigger();
-        } else if (hit(&s_set_logfmt, x, y)) {
-            s_settings.log_plain_txt = s_settings.log_plain_txt ? 0u : 1u;
-            redraw_settings();
         } else if (hit(&s_set_back, x, y)) {
             leave_settings();
         }
@@ -4305,8 +4525,85 @@ static void handle_touch(uint16_t x, uint16_t y)
         } else if (hit(&s_menu_mb, x, y)) {
             s_scan_sel = 1;
             go_scan_mb();
+        } else if (hit(&s_menu_obd, x, y)) {
+            s_scan_sel = 2;
+            go_scan_obd();
         } else if (hit(&s_menu_back, x, y)) {
             go_home();
+        }
+        return;
+    }
+
+    if (s_screen == UI_SCAN_OBD) {
+        if (s_sobd_confirm) {
+            if (hit(&s_btn_yes, x, y)) {
+                if (scan_obd_ui_start(SCAN_OBD_MODE_04)) {
+                    s_sobd_confirm = 0;
+                    redraw_scan_obd();
+                }
+            } else if (hit(&s_btn_no, x, y)) {
+                s_sobd_confirm = 0;
+                redraw_scan_obd();
+            }
+            return;
+        }
+        if (s_sobd_active) {
+            if (hit(&s_sobd_stop, x, y)) {
+                scan_obd_ui_stop();
+                redraw_scan_obd();
+                set_status("остановлено");
+            } else if (hit(&s_sobd_back, x, y)) {
+                scan_obd_ui_stop();
+                go_scan_menu();
+            }
+            return;
+        }
+        if (hit(&s_sobd_rate, x, y)) {
+            s_obd_rate_idx = (uint8_t)((s_obd_rate_idx + 1u) % CAN_RATE_COUNT);
+            update_sobd_rate_lbl();
+            draw_mb_setting_btn(&s_sobd_rate, s_sobd_rate_lbl, COLOR_BLUE);
+            set_status(s_sobd_rate_lbl);
+            return;
+        }
+        if (hit(&s_sobd_m01, x, y)) {
+            s_sobd_modes ^= SCAN_OBD_MODE_01;
+            redraw_scan_obd();
+            return;
+        }
+        if (hit(&s_sobd_m03, x, y)) {
+            s_sobd_modes ^= SCAN_OBD_MODE_03;
+            redraw_scan_obd();
+            return;
+        }
+        if (hit(&s_sobd_m07, x, y)) {
+            s_sobd_modes ^= SCAN_OBD_MODE_07;
+            redraw_scan_obd();
+            return;
+        }
+        if (hit(&s_sobd_m0a, x, y)) {
+            s_sobd_modes ^= SCAN_OBD_MODE_0A;
+            redraw_scan_obd();
+            return;
+        }
+        if (hit(&s_sobd_m09, x, y)) {
+            s_sobd_modes ^= SCAN_OBD_MODE_09;
+            redraw_scan_obd();
+            return;
+        }
+        if (hit(&s_sobd_run, x, y)) {
+            if (scan_obd_ui_start(s_sobd_modes)) {
+                redraw_scan_obd();
+            }
+            return;
+        }
+        if (hit(&s_sobd_clr, x, y)) {
+            s_sobd_confirm = 1;
+            redraw_scan_obd();
+            return;
+        }
+        if (hit(&s_sobd_back, x, y)) {
+            go_scan_menu();
+            return;
         }
         return;
     }
@@ -4464,6 +4761,9 @@ bool ui_init(void)
     s_scan_sel = 0;
     s_sniff_sel = 0;
     s_usb_confirm = 0;
+    s_sobd_confirm = 0;
+    s_sobd_active = 0;
+    s_sobd_modes = (uint8_t)(SCAN_OBD_MODE_01 | SCAN_OBD_MODE_03 | SCAN_OBD_MODE_09);
     s_mb_baud_idx = baud_index_of(SNIFF_RS485_BAUD);
     s_mb_fmt_idx = (uint8_t)SNIFF_UART_8N1;
     s_mb_running = 0;
@@ -4585,6 +4885,24 @@ void ui_poll(void)
             if (s_sniff_log.dirty) {
                 map_draw_sniff_log();
             }
+        } else if (s_screen == UI_SCAN_OBD && s_sobd_active) {
+            scan_obd_poll();
+            if (s_sniff_log.dirty) {
+                sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_OBD, 184u, 2u);
+            }
+            if (now - s_last_status_ms > 400u) {
+                s_last_status_ms = now;
+                {
+                    char st[40];
+                    uint8_t pct = scan_obd_progress_pct();
+                    scan_obd_status_text(st, sizeof(st));
+                    snprintf(s_sobd_prog, sizeof(s_sobd_prog), "%u%% %s",
+                             (unsigned)pct, st[0] ? st : "");
+                    ili9341_fill_rect(8, 168, 304, 14, COLOR_BLACK);
+                    ili9341_draw_str(8, 168, s_sobd_prog, COLOR_YELLOW, COLOR_BLACK, 1);
+                }
+            }
+            scan_obd_ui_finish_if_done();
         }
     }
 

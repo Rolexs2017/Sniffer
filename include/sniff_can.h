@@ -11,12 +11,24 @@
 extern "C" {
 #endif
 
+typedef enum {
+    SNIFF_CAN_MODE_LISTEN = 0, /* sniffer: без ACK */
+    SNIFF_CAN_MODE_NORMAL = 1  /* scanner: TX+RX с ACK */
+} sniff_can_opmode_t;
+
 bool sniff_can_init(uint32_t bitrate);
 void sniff_can_set_bitrate(uint32_t bitrate);
 void sniff_can_enable(bool on);
 void sniff_can_poll(void);
 
 void sniff_can_on_int(void); /* MCP2515 INT pin — только HW, без UI-hook */
+
+/** Переключить listen/normal. После init по умолчанию listen. */
+bool sniff_can_set_opmode(sniff_can_opmode_t mode);
+sniff_can_opmode_t sniff_can_get_opmode(void);
+
+/** Отправить std/ext кадр (нужен NORMAL). false — нет модуля / TX busy / listen. */
+bool sniff_can_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data);
 
 /* UI hook: из sniff_can_poll (main loop), не из EXTI */
 typedef void (*sniff_can_frame_fn)(uint32_t id, bool ext, bool rtr,

@@ -156,21 +156,77 @@ bool obd_isotp_feed(obd_isotp_t *s, uint32_t id, const uint8_t *data, uint8_t dl
 const char *obd_pid_name(uint8_t pid)
 {
     switch (pid) {
+    case 0x00: return "SUP01";
+    case 0x01: return "MIL";
+    case 0x03: return "FUELSYS";
     case 0x04: return "LOAD";
     case 0x05: return "ECT";
+    case 0x06: return "STFT1";
+    case 0x07: return "LTFT1";
+    case 0x08: return "STFT2";
+    case 0x09: return "LTFT2";
+    case 0x0A: return "FUEL_P";
     case 0x0B: return "MAP";
     case 0x0C: return "RPM";
     case 0x0D: return "VSS";
+    case 0x0E: return "ADV";
     case 0x0F: return "IAT";
     case 0x10: return "MAF";
     case 0x11: return "TPS";
+    case 0x12: return "AIR_CMD";
+    case 0x13: return "O2PRES";
+    case 0x14: return "O2S1";
+    case 0x15: return "O2S2";
+    case 0x16: return "O2S3";
+    case 0x17: return "O2S4";
+    case 0x18: return "O2S5";
+    case 0x19: return "O2S6";
+    case 0x1A: return "O2S7";
+    case 0x1B: return "O2S8";
     case 0x1C: return "OBD";
     case 0x1F: return "RUNTM";
+    case 0x20: return "SUP21";
     case 0x21: return "MIL_km";
+    case 0x22: return "FRP_rel";
+    case 0x23: return "FRP";
+    case 0x2C: return "EGR_CMD";
+    case 0x2D: return "EGR_ERR";
+    case 0x2E: return "EVAP";
     case 0x2F: return "FUEL%";
+    case 0x30: return "WARMUP";
+    case 0x31: return "CLR_km";
+    case 0x32: return "EVAP_P";
     case 0x33: return "BARO";
+    case 0x3C: return "CAT_B1";
+    case 0x3D: return "CAT_B2";
+    case 0x3E: return "CAT_B1S2";
+    case 0x3F: return "CAT_B2S2";
+    case 0x40: return "SUP41";
     case 0x42: return "VPWR";
+    case 0x43: return "ALOAD";
+    case 0x44: return "LAMBDA";
+    case 0x45: return "TP_REL";
     case 0x46: return "AAT";
+    case 0x47: return "TP_B";
+    case 0x48: return "TP_C";
+    case 0x49: return "APP_D";
+    case 0x4A: return "APP_E";
+    case 0x4B: return "APP_F";
+    case 0x4C: return "TAC";
+    case 0x4D: return "MIL_min";
+    case 0x4E: return "CLR_min";
+    case 0x51: return "FUELTYP";
+    case 0x52: return "ETH%";
+    case 0x59: return "FRP_abs";
+    case 0x5A: return "APP_REL";
+    case 0x5B: return "HYB_BAT";
+    case 0x5C: return "EOT";
+    case 0x5D: return "INJ_TM";
+    case 0x5E: return "FUEL_R";
+    case 0x61: return "TQ_DEM";
+    case 0x62: return "TQ_ACT";
+    case 0x63: return "TQ_REF";
+    case 0xA6: return "ODO";
     default:   return NULL;
     }
 }
@@ -188,18 +244,53 @@ bool obd_pid_format(uint8_t pid, const uint8_t *data, uint8_t n,
 
     switch (pid) {
     case 0x04:
+    case 0x11:
+    case 0x2C:
+    case 0x2E:
+    case 0x2F:
+    case 0x45:
+    case 0x47:
+    case 0x48:
+    case 0x49:
+    case 0x4A:
+    case 0x4B:
+    case 0x4C:
+    case 0x52:
+    case 0x5A:
+    case 0x5B:
         if (n >= 1) {
             snprintf(dst, dst_sz, "%u%%", (unsigned)((data[0] * 100u) / 255u));
             return true;
         }
         break;
-    case 0x05: case 0x0F: case 0x46:
+    case 0x05:
+    case 0x0F:
+    case 0x46:
+    case 0x5C:
         if (n >= 1) {
             snprintf(dst, dst_sz, "%dC", (int)data[0] - 40);
             return true;
         }
         break;
-    case 0x0B: case 0x33:
+    case 0x06:
+    case 0x07:
+    case 0x08:
+    case 0x09:
+    case 0x2D:
+        if (n >= 1) {
+            int t = ((int)data[0] - 128) * 100 / 128;
+            snprintf(dst, dst_sz, "%d%%", t);
+            return true;
+        }
+        break;
+    case 0x0A:
+        if (n >= 1) {
+            snprintf(dst, dst_sz, "%ukPa", (unsigned)data[0] * 3u);
+            return true;
+        }
+        break;
+    case 0x0B:
+    case 0x33:
         if (n >= 1) {
             snprintf(dst, dst_sz, "%ukPa", (unsigned)data[0]);
             return true;
@@ -218,6 +309,13 @@ bool obd_pid_format(uint8_t pid, const uint8_t *data, uint8_t n,
             return true;
         }
         break;
+    case 0x0E:
+        if (n >= 1) {
+            int adv = (int)data[0] / 2 - 64;
+            snprintf(dst, dst_sz, "%d deg", adv);
+            return true;
+        }
+        break;
     case 0x10:
         if (n >= 2) {
             unsigned maf10 = ((unsigned)data[0] * 256u + data[1]);
@@ -225,23 +323,54 @@ bool obd_pid_format(uint8_t pid, const uint8_t *data, uint8_t n,
             return true;
         }
         break;
-    case 0x11: case 0x2F:
+    case 0x14: case 0x15: case 0x16: case 0x17:
+    case 0x18: case 0x19: case 0x1A: case 0x1B:
         if (n >= 1) {
-            snprintf(dst, dst_sz, "%u%%", (unsigned)((data[0] * 100u) / 255u));
+            /* A/200 V */
+            unsigned mv = (unsigned)data[0] * 5u;
+            snprintf(dst, dst_sz, "%u.%02uV", mv / 1000u, (mv % 1000u) / 10u);
             return true;
         }
         break;
     case 0x1F:
+    case 0x21:
+    case 0x31:
         if (n >= 2) {
-            unsigned sec = (unsigned)data[0] * 256u + data[1];
-            snprintf(dst, dst_sz, "%us", sec);
+            unsigned v = (unsigned)data[0] * 256u + data[1];
+            if (pid == 0x1F) {
+                snprintf(dst, dst_sz, "%us", v);
+            } else {
+                snprintf(dst, dst_sz, "%u km", v);
+            }
             return true;
         }
         break;
-    case 0x21:
+    case 0x22:
         if (n >= 2) {
-            unsigned km = (unsigned)data[0] * 256u + data[1];
-            snprintf(dst, dst_sz, "%u km", km);
+            unsigned raw = (unsigned)data[0] * 256u + data[1];
+            unsigned x1000 = (raw * 79u) / 1000u; /* 0.079*raw ≈ */
+            snprintf(dst, dst_sz, "%u.%03u kPa", x1000 / 1000u, x1000 % 1000u);
+            return true;
+        }
+        break;
+    case 0x23:
+    case 0x59:
+        if (n >= 2) {
+            unsigned kpa = 10u * ((unsigned)data[0] * 256u + data[1]);
+            snprintf(dst, dst_sz, "%u kPa", kpa);
+            return true;
+        }
+        break;
+    case 0x30:
+        if (n >= 1) {
+            snprintf(dst, dst_sz, "%u", (unsigned)data[0]);
+            return true;
+        }
+        break;
+    case 0x3C: case 0x3D: case 0x3E: case 0x3F:
+        if (n >= 2) {
+            int t10 = (int)((unsigned)data[0] * 256u + data[1]) - 400;
+            snprintf(dst, dst_sz, "%d.%dC", t10 / 10, (t10 < 0 ? -t10 : t10) % 10);
             return true;
         }
         break;
@@ -249,6 +378,73 @@ bool obd_pid_format(uint8_t pid, const uint8_t *data, uint8_t n,
         if (n >= 2) {
             unsigned mv = (unsigned)data[0] * 256u + data[1];
             snprintf(dst, dst_sz, "%u.%02u V", mv / 1000u, (mv % 1000u) / 10u);
+            return true;
+        }
+        break;
+    case 0x43:
+        if (n >= 2) {
+            unsigned raw = (unsigned)data[0] * 256u + data[1];
+            snprintf(dst, dst_sz, "%u%%", (raw * 100u) / 255u);
+            return true;
+        }
+        break;
+    case 0x44:
+        if (n >= 2) {
+            unsigned raw = (unsigned)data[0] * 256u + data[1];
+            unsigned lam10000 = (raw * 2u * 10000u) / 65536u;
+            snprintf(dst, dst_sz, "%u.%04u", lam10000 / 10000u, lam10000 % 10000u);
+            return true;
+        }
+        break;
+    case 0x4D:
+    case 0x4E:
+        if (n >= 2) {
+            unsigned m = (unsigned)data[0] * 256u + data[1];
+            snprintf(dst, dst_sz, "%u min", m);
+            return true;
+        }
+        break;
+    case 0x51:
+        if (n >= 1) {
+            snprintf(dst, dst_sz, "type%u", (unsigned)data[0]);
+            return true;
+        }
+        break;
+    case 0x5D:
+        if (n >= 2) {
+            int raw = (int)((unsigned)data[0] * 256u + data[1]);
+            int deg = raw / 128 - 210;
+            snprintf(dst, dst_sz, "%d deg", deg);
+            return true;
+        }
+        break;
+    case 0x5E:
+        if (n >= 2) {
+            unsigned raw = (unsigned)data[0] * 256u + data[1];
+            snprintf(dst, dst_sz, "%u.%02u L/h", raw / 20u, (raw % 20u) * 5u);
+            return true;
+        }
+        break;
+    case 0x61:
+    case 0x62:
+        if (n >= 1) {
+            snprintf(dst, dst_sz, "%d%%", (int)data[0] - 125);
+            return true;
+        }
+        break;
+    case 0x63:
+        if (n >= 2) {
+            unsigned nm = (unsigned)data[0] * 256u + data[1];
+            snprintf(dst, dst_sz, "%u Nm", nm);
+            return true;
+        }
+        break;
+    case 0xA6:
+        if (n >= 4) {
+            uint32_t raw = ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) |
+                           ((uint32_t)data[2] << 8) | (uint32_t)data[3];
+            snprintf(dst, dst_sz, "%lu.%u km",
+                     (unsigned long)(raw / 10u), (unsigned)(raw % 10u));
             return true;
         }
         break;

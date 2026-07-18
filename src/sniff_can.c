@@ -1,6 +1,6 @@
 /**
  * @file sniff_can.c
- * @brief CAN sniffer через MCP2515 (listen-only). У STM32F411 нет bxCAN.
+ * @brief CAN через MCP2515: listen-only (сниффер) или normal + TX (сканер).
  */
 #include "sniff_can.h"
 #include "sniff_queue.h"
@@ -20,7 +20,8 @@ static void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const 
 #define MCP_WRITE       0x02
 #define MCP_READ_STATUS 0xA0
 #define MCP_BITMOD      0x05
-#define MCP_RTS_RX0     0x90
+#define MCP_RTS_TX0     0x81
+#define MCP_LOAD_TX0    0x40 /* TXB0 SIDH */
 
 #define MCP_CANSTAT     0x0E
 #define MCP_CANCTRL     0x0F
@@ -30,16 +31,21 @@ static void sniff_can_on_rx(uint32_t id, bool ext, bool rtr, uint8_t dlc, const 
 #define MCP_CANINTE     0x2B
 #define MCP_CANINTF     0x2C
 #define MCP_EFLG        0x2D
+#define MCP_TXB0CTRL    0x30
+#define MCP_TXB0SIDH    0x31
 #define MCP_RXB0CTRL    0x60
 #define MCP_RXB0SIDH    0x61
 
 #define MCP_REQOP_MASK  0xE0
+#define MCP_REQOP_NORMAL 0x00
 #define MCP_REQOP_CONFIG 0x80
 #define MCP_REQOP_LISTEN 0x60
 #define MCP_RX0IF       0x01
 #define MCP_RX1IF       0x02
+#define MCP_TX0IF       0x04
 #define MCP_EFLG_RX0OVR 0x40
 #define MCP_EFLG_RX1OVR 0x80
+#define MCP_TXREQ       0x08
 
 static bool s_enabled = true;
 static bool s_present;
@@ -48,6 +54,7 @@ static sniff_can_frame_fn s_frame_hook;
 static volatile uint8_t s_int_pending;
 static uint32_t s_next_recover_ms;
 static uint8_t s_fail_streak;
+static sniff_can_opmode_t s_opmode = SNIFF_CAN_MODE_LISTEN;
 
 #define CAN_RING_N  16u
 typedef struct {
@@ -129,6 +136,11 @@ static void mcp_reset(void)
     (void)spi_txrx(MCP_RESET);
     cs_high();
     HAL_Delay(10);
+}
+
+static uint8_t mcp_reqop_for(sniff_can_opmode_t mode)
+{
+    return (mode == SNIFF_CAN_MODE_NORMAL) ? MCP_REQOP_NORMAL : MCP_REQOP_LISTEN;
 }
 
 /**
@@ -240,11 +252,80 @@ bool sniff_can_init(uint32_t bitrate)
     mcp_write(MCP_CANINTE, MCP_RX0IF | MCP_RX1IF);
     mcp_write(MCP_CANINTF, 0x00);
 
-    /* Listen-only: не шлём ACK */
-    mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, MCP_REQOP_LISTEN);
+    /* Сохраняем желаемый режим (init может быть recover) */
+    mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, mcp_reqop_for(s_opmode));
     HAL_Delay(1);
 
     s_enabled = true;
+    return true;
+}
+
+bool sniff_can_set_opmode(sniff_can_opmode_t mode)
+{
+    if (!s_present) {
+        return false;
+    }
+    s_opmode = mode;
+    mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, mcp_reqop_for(mode));
+    HAL_Delay(1);
+    {
+        uint8_t m = (uint8_t)(mcp_read(MCP_CANSTAT) & MCP_REQOP_MASK);
+        return m == mcp_reqop_for(mode);
+    }
+}
+
+sniff_can_opmode_t sniff_can_get_opmode(void)
+{
+    return s_opmode;
+}
+
+bool sniff_can_send(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data)
+{
+    uint8_t buf[14];
+    uint8_t n;
+    uint32_t t0;
+
+    if (!s_present || !s_enabled || s_opmode != SNIFF_CAN_MODE_NORMAL) {
+        return false;
+    }
+    if (dlc > 8u) {
+        dlc = 8u;
+    }
+    /* Ждём свободный TXB0 */
+    t0 = HAL_GetTick();
+    while (mcp_read(MCP_TXB0CTRL) & MCP_TXREQ) {
+        if ((HAL_GetTick() - t0) > 20u) {
+            return false;
+        }
+    }
+
+    memset(buf, 0, sizeof(buf));
+    if (ext) {
+        buf[0] = (uint8_t)(id >> 21);
+        buf[1] = (uint8_t)(((id >> 13) & 0xE0u) | 0x08u | ((id >> 16) & 0x03u));
+        buf[2] = (uint8_t)(id >> 8);
+        buf[3] = (uint8_t)id;
+        buf[4] = dlc & 0x0Fu;
+    } else {
+        buf[0] = (uint8_t)(id >> 3);
+        buf[1] = (uint8_t)((id & 0x07u) << 5);
+        buf[2] = 0;
+        buf[3] = 0;
+        buf[4] = dlc & 0x0Fu;
+    }
+    n = dlc;
+    if (n && data) {
+        memcpy(&buf[5], data, n);
+    }
+
+    cs_low();
+    (void)spi_txrx(MCP_LOAD_TX0);
+    (void)spi_tx(buf, (uint16_t)(5u + n));
+    cs_high();
+
+    cs_low();
+    (void)spi_txrx(MCP_RTS_TX0);
+    cs_high();
     return true;
 }
 
@@ -255,7 +336,7 @@ void sniff_can_set_bitrate(uint32_t bitrate)
         return;
     }
     mcp_set_bitrate(bitrate);
-    mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, MCP_REQOP_LISTEN);
+    mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, mcp_reqop_for(s_opmode));
 }
 
 void sniff_can_set_frame_hook(sniff_can_frame_fn fn)
@@ -414,15 +495,24 @@ void sniff_can_poll(void)
         }
     }
 
-    /* Ушли из listen-only (сброс/глюк) — переинициализация */
-    if (mode != MCP_REQOP_LISTEN && now >= s_next_recover_ms) {
+    /* Ушли из желаемого режима — вернуть без полного reset (TX-сканер) */
+    if (mode != mcp_reqop_for(s_opmode) && now >= s_next_recover_ms) {
         s_next_recover_ms = now + SNIFF_CAN_MODE_RETRY_MS;
-        if (!sniff_can_init(s_bitrate)) {
-            if (s_fail_streak < 8u) {
-                s_fail_streak++;
+        mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, mcp_reqop_for(s_opmode));
+        {
+            uint8_t m2 = (uint8_t)(mcp_read(MCP_CANSTAT) & MCP_REQOP_MASK);
+            if (m2 != mcp_reqop_for(s_opmode)) {
+                if (!sniff_can_init(s_bitrate)) {
+                    if (s_fail_streak < 8u) {
+                        s_fail_streak++;
+                    }
+                } else {
+                    (void)sniff_can_set_opmode(s_opmode);
+                    s_fail_streak = 0;
+                }
+            } else {
+                s_fail_streak = 0;
             }
-        } else {
-            s_fail_streak = 0;
         }
     }
 }

@@ -1,4 +1,4 @@
-"""Парсер OBDLOG.TXT."""
+"""Парсер OBD.TXT / ODBMAP.TXT."""
 from __future__ import annotations
 
 import re
@@ -18,8 +18,13 @@ def parse_obd(lines: list[str]) -> ParseResult:
         if not line:
             continue
         if line.startswith("#"):
-            kind = "session" if "SESSION" in line.upper() else (
-                "mark" if "MARK" in line.upper() else "other"
+            up = line.upper()
+            kind = "session" if "SESSION" in up else (
+                "scan" if "SCAN" in up else (
+                    "mark" if "MARK" in up else (
+                        "rollover" if "ROLLOVER" in up else "other"
+                    )
+                )
             )
             if kind == "session" and not header:
                 header = line

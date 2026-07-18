@@ -1,4 +1,4 @@
-"""Парсер CANLOG.TXT."""
+"""Парсер CAN.TXT."""
 from __future__ import annotations
 
 import re

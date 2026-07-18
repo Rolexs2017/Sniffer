@@ -1,4 +1,4 @@
-"""Парсер MBLOG.TXT (Modbus RTU)."""
+"""Парсер MB.TXT (Modbus RTU)."""
 from __future__ import annotations
 
 import re

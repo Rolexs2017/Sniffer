@@ -122,6 +122,25 @@ extern "C" {
 #define TOUCH_INVERT_X          1
 #define TOUCH_INVERT_Y          1
 
+/* ---- .SNF crypto (AES-128-CTR KDF secret) ----
+ * Можно переопределить -D SNF_CRYPTO_SECRET_BYTES=... в build_flags.
+ * Должен совпадать с pc/log_viewer/log_viewer/snf.py.
+ */
+#ifndef SNF_CRYPTO_SECRET_BYTES
+#define SNF_CRYPTO_SECRET_BYTES \
+    0x53u, 0x4Eu, 0x49u, 0x46u, 0x46u, 0x45u, 0x52u, 0x21u, \
+    0xA5u, 0x5Au, 0xC3u, 0x3Cu, 0x12u, 0x34u, 0x56u, 0x78u
+#endif
+
+/* Watchdog: по умолчанию ~4 с; WATCHDOG_SOFT ~16 с; WATCHDOG_DISABLE — выкл. */
+#if defined(WATCHDOG_DISABLE)
+/* IWDG не стартует (удобно для ST-Link debug) */
+#elif defined(WATCHDOG_SOFT)
+#define WATCHDOG_IWDG_RELOAD    7999u  /* ~16 с при PSC=64 */
+#else
+#define WATCHDOG_IWDG_RELOAD    1999u  /* ~4 с */
+#endif
+
 #ifdef __cplusplus
 }
 #endif

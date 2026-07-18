@@ -14,8 +14,8 @@ extern "C" {
 
 #define STORAGE_MSC_BLOCK_SIZE  512u
 
-/** Макс. размер одного лог-файла (1 файл на протокол); при достижении — обнуление. */
-#define STORAGE_LOG_MAX_BYTES   (1024u * 1024u)
+/** Макс. размер plaintext одного лог-файла; при достижении — ROLLOVER в *2. */
+#define STORAGE_LOG_MAX_BYTES   (512u * 1024u)
 
 typedef struct {
     uint32_t total_bytes;
@@ -34,7 +34,7 @@ bool     storage_msc_ensure_fat16(void); /* разметка, если нет FA
 bool     storage_msc_format(void);       /* принудительная переразметка */
 bool     storage_msc_get_space(storage_msc_space_t *out);
 
-/* Простой append-лог в корне FAT16 (8.3), напр. "MBLOG.TXT" */
+/* Простой append-лог в корне FAT16 (8.3), напр. "MB.SNF" */
 bool     storage_log_begin(const char *name_8_3);
 bool     storage_log_write(const void *data, uint16_t len);
 bool     storage_log_end(void);

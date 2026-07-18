@@ -1,27 +1,25 @@
-﻿Sample logs for LCD viewer (8.3 names as in firmware).
-Each *LOG.TXT is ~200 KB (padded with repeating frames + # MARK blocks).
+Sample logs for LCD viewer / PC (8.3 names as in firmware).
+Device writes only encrypted *.SNF.
 
 Also in this folder:
   MANUAL.TXT      - operator manual (RU)
   HOW_TO_COPY.txt - this file
 
 Copy INTO the ROOT of USB volume "SNIFFER" (not a subfolder):
-  MBLOG.TXT
-  UARTLOG.TXT
-  I2CLOG.TXT
-  CANLOG.TXT
-  OBDLOG.TXT
-  I2CMAP.TXT
-  MBMAP.TXT
+  MB.SNF
+  UART.SNF
+  I2C.SNF
+  CAN.SNF
+  OBD.SNF
+  ODBMAP.SNF
+  I2CMAP.SNF
+  MBMAP.SNF
   MANUAL.TXT      (optional, for PC; not shown in device Logs menu)
 
-One sniff log per protocol (device max 1 MB). Map dumps append after register scans.
+One sniff log per protocol. Map dumps append after register scans.
 
 Steps:
-1. Stop sniffer on device -> USB mass storage.
-2. Connect USB, open SNIFFER drive.
-3. Copy files from this folder to drive root.
-4. Eject safely -> Back on device.
-5. Menu -> Logs -> open file; ^/v scroll, Ses = prev # SESSION / # MAP.
-
-If disk unformatted: use Format on USB screen first.
+  1. Device: stop sniff, open USB storage, wait for mount
+  2. Copy files to volume root
+  3. Safely eject, then Назад on device
+  4. Logs menu on device / pc/log_viewer on PC
