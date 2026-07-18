@@ -45,13 +45,14 @@ static bool mb_tx_req(const uint8_t *req, uint16_t req_len)
     return true;
 }
 
-/** Принять ответ FC01/03/04; data_out — полезные байты после bytecount. */
+/** Принять ответ FC01/03/04; data_out — полезные байты после bytecount.
+ *  accept_exc: true — exception с валидным CRC считается успехом (probe). */
 static bool mb_rx_fc(uint8_t addr, uint8_t fc, uint8_t *data_out, uint8_t expect_bc,
-                     uint16_t timeout_ms)
+                     uint16_t timeout_ms, bool accept_exc)
 {
     uint8_t rsp[3 + 128 + 2];
     uint16_t need_max = (uint16_t)(3u + expect_bc + 2u);
-    if (need_max > sizeof(rsp)) {
+    if (need_max > sizeof(rsp) && !accept_exc) {
         return false;
     }
     memset(rsp, 0, sizeof(rsp));
@@ -73,11 +74,10 @@ static bool mb_rx_fc(uint8_t addr, uint8_t fc, uint8_t *data_out, uint8_t expect
                     continue;
                 }
                 if (rsp[1] == (uint8_t)(fc | 0x80u)) {
-                    /* exception 5 bytes */
                     if (got >= 5) {
                         uint16_t c = mb_rtu_crc16(rsp, 3);
                         if (rsp[3] == (uint8_t)(c & 0xFF) && rsp[4] == (uint8_t)(c >> 8)) {
-                            return false;
+                            return accept_exc;
                         }
                     }
                     continue;
@@ -87,7 +87,7 @@ static bool mb_rx_fc(uint8_t addr, uint8_t fc, uint8_t *data_out, uint8_t expect
                     continue;
                 }
                 need = (uint16_t)(3u + rsp[2] + 2u);
-                if (rsp[2] != expect_bc || need > sizeof(rsp)) {
+                if ((!accept_exc && rsp[2] != expect_bc) || need > sizeof(rsp)) {
                     return false;
                 }
             }
@@ -95,8 +95,9 @@ static bool mb_rx_fc(uint8_t addr, uint8_t fc, uint8_t *data_out, uint8_t expect
                 uint16_t c = mb_rtu_crc16(rsp, (uint16_t)(need - 2u));
                 if (rsp[need - 2] == (uint8_t)(c & 0xFF) &&
                     rsp[need - 1] == (uint8_t)(c >> 8)) {
-                    if (data_out && expect_bc > 0) {
-                        memcpy(data_out, &rsp[3], expect_bc);
+                    uint8_t bc = rsp[2];
+                    if (data_out && bc > 0) {
+                        memcpy(data_out, &rsp[3], bc);
                     }
                     return true;
                 }
@@ -123,45 +124,7 @@ static bool probe_addr(uint8_t addr, uint16_t timeout_ms)
     if (!mb_tx_req(req, sizeof(req))) {
         return false;
     }
-
-    /* Допускаем exception как «устройство есть» */
-    uint8_t data[2];
-    uint8_t rsp[8];
-    memset(rsp, 0, sizeof(rsp));
-    uint32_t t0 = HAL_GetTick();
-    uint16_t got = 0;
-    while ((HAL_GetTick() - t0) < timeout_ms) {
-        if (__HAL_UART_GET_FLAG(&huart6, UART_FLAG_RXNE)) {
-            uint8_t b = (uint8_t)(huart6.Instance->DR & 0xFF);
-            if (got < sizeof(rsp)) {
-                rsp[got++] = b;
-            }
-            if (got >= 5) {
-                if (rsp[0] != addr) {
-                    got = 0;
-                    continue;
-                }
-                if (rsp[1] == 0x83) {
-                    uint16_t c = mb_rtu_crc16(rsp, 3);
-                    if (rsp[3] == (uint8_t)(c & 0xFF) && rsp[4] == (uint8_t)(c >> 8)) {
-                        return true;
-                    }
-                } else if (rsp[1] == 0x03 && got >= 7) {
-                    uint8_t bc = rsp[2];
-                    uint16_t need = (uint16_t)(3u + bc + 2u);
-                    if (got >= need && need <= sizeof(rsp)) {
-                        uint16_t c = mb_rtu_crc16(rsp, (uint16_t)(need - 2u));
-                        if (rsp[need - 2] == (uint8_t)(c & 0xFF) &&
-                            rsp[need - 1] == (uint8_t)(c >> 8)) {
-                            (void)data;
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return false;
+    return mb_rx_fc(addr, 0x03, NULL, 2, timeout_ms, true);
 }
 
 static bool mb_bus_begin(void)
@@ -296,7 +259,7 @@ bool scan_mb_read_map(uint8_t slave, scan_mb_map_type_t type,
 
         uint8_t data[128];
         if (!mb_tx_req(req, sizeof(req)) ||
-            !mb_rx_fc(slave, fc, data, expect_bc, timeout_ms)) {
+            !mb_rx_fc(slave, fc, data, expect_bc, timeout_ms, false)) {
             ok = false;
             break;
         }

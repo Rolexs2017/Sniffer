@@ -178,16 +178,32 @@ static bool fat16_free_chain(uint16_t first)
 
 static uint16_t fat16_alloc(void)
 {
-    for (uint16_t cl = 2; cl <= s_log.max_cl; cl++) {
-        uint16_t e = 0;
-        if (!fat16_get(cl, &e)) {
+    uint8_t fs[STORAGE_MSC_BLOCK_SIZE];
+    uint16_t cl = 2;
+    while (cl <= s_log.max_cl) {
+        uint32_t off = (uint32_t)cl * 2u;
+        uint32_t sec = off / 512u;
+        uint32_t idx = off % 512u;
+        if (!storage_msc_read(s_log.fat1 + sec, fs, 1)) {
             return 0;
         }
-        if (e == 0) {
-            if (!fat16_set(cl, 0xFFFF)) {
-                return 0;
+        /* Сканируем весь сектор FAT (до 256 записей) */
+        while (idx < 512u && cl <= s_log.max_cl) {
+            uint16_t e = get_u16(&fs[idx]);
+            if (e == 0) {
+                put_u16(&fs[idx], 0xFFFF);
+                if (!storage_msc_write_cached(s_log.fat1 + sec, fs, 1)) {
+                    return 0;
+                }
+                if (s_log.nfats >= 2) {
+                    if (!storage_msc_write_cached(s_log.fat2 + sec, fs, 1)) {
+                        return 0;
+                    }
+                }
+                return cl;
             }
-            return cl;
+            cl++;
+            idx += 2u;
         }
     }
     return 0;

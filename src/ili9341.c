@@ -240,7 +240,9 @@ static const uint8_t *glyph_for(uint32_t cp)
     return font5x7['?' - 32];
 }
 
-static void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color);
+static void set_window(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1);
+static void wr_buf(const uint8_t *p, uint16_t n);
+static void end_txn(void);
 
 static void draw_glyph(uint16_t x, uint16_t y, uint32_t cp, uint16_t fg, uint16_t bg, uint8_t scale)
 {
@@ -248,16 +250,29 @@ static void draw_glyph(uint16_t x, uint16_t y, uint32_t cp, uint16_t fg, uint16_
         scale = 1;
     }
     const uint8_t *g = glyph_for(cp);
+    if (scale == 1) {
+        /* Один set_window + burst 5×7 вместо 35 SPI-транзакций на пиксель */
+        uint8_t pix[5u * 7u * 2u];
+        uint16_t p = 0;
+        for (uint8_t row = 0; row < 7; row++) {
+            for (uint8_t col = 0; col < 5; col++) {
+                uint16_t color = (g[col] & (1u << row)) ? fg : bg;
+                pix[p++] = (uint8_t)(color >> 8);
+                pix[p++] = (uint8_t)color;
+            }
+        }
+        set_window(x, y, (uint16_t)(x + 4u), (uint16_t)(y + 6u));
+        HAL_GPIO_WritePin(TFT_DC_PORT, TFT_DC_PIN, GPIO_PIN_SET);
+        wr_buf(pix, (uint16_t)sizeof(pix));
+        end_txn();
+        return;
+    }
     for (uint8_t col = 0; col < 5; col++) {
         uint8_t line = g[col];
         for (uint8_t row = 0; row < 7; row++) {
             uint16_t color = (line & (1u << row)) ? fg : bg;
-            if (scale == 1) {
-                ili9341_draw_pixel((uint16_t)(x + col), (uint16_t)(y + row), color);
-            } else {
-                ili9341_fill_rect((uint16_t)(x + col * scale), (uint16_t)(y + row * scale),
-                                  scale, scale, color);
-            }
+            ili9341_fill_rect((uint16_t)(x + col * scale), (uint16_t)(y + row * scale),
+                              scale, scale, color);
         }
     }
 }
@@ -305,12 +320,6 @@ static void write_data(const uint8_t *p, uint16_t n)
 static void write_data8(uint8_t d)
 {
     write_data(&d, 1);
-}
-
-static void write_data16(uint16_t d)
-{
-    uint8_t b[2] = { (uint8_t)(d >> 8), (uint8_t)d };
-    write_data(b, 2);
 }
 
 static void end_txn(void)
@@ -402,9 +411,7 @@ bool ili9341_init(void)
     end_txn();
     HAL_Delay(30);
 
-    /* Диагностика: заливка цветом — если полосы останутся, проблема в железе/пинах */
-    ili9341_fill(COLOR_NAVY);
-    HAL_Delay(50);
+    /* Диагностика заливка убрана — быстрее старт */
     ili9341_fill(COLOR_BLACK);
     return true;
 }
@@ -441,16 +448,6 @@ void ili9341_fill_rect(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t 
         wr_buf(buf, (uint16_t)(chunk * 2u));
         pixels -= chunk;
     }
-    end_txn();
-}
-
-static void ili9341_draw_pixel(uint16_t x, uint16_t y, uint16_t color)
-{
-    if (x >= TFT_WIDTH || y >= TFT_HEIGHT) {
-        return;
-    }
-    set_window(x, y, x, y);
-    write_data16(color);
     end_txn();
 }
 
