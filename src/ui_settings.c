@@ -18,10 +18,10 @@ typedef struct {
     uint8_t  mb_scan_to;
     uint16_t uart_idle_ms;
     uint8_t  trig_stop_frames;
-    uint8_t  wall_valid;
+    uint8_t  reserved0; /* было wall_valid — layout flash */
     uint16_t trig_stop_ms;
     uint16_t x_min, x_max, y_min, y_max;
-    uint32_t wall_unix;
+    uint32_t reserved1; /* было wall_unix */
     uint32_t crc;
 } ui_set_blob_t;
 
@@ -52,8 +52,6 @@ void ui_settings_defaults(ui_settings_t *s)
     s->usb_readonly = 0;
     s->trig_stop_frames = 0;
     s->trig_stop_ms = 0;
-    s->wall_unix = 0;
-    s->wall_valid = 0;
 }
 
 bool ui_settings_load(ui_settings_t *s)
@@ -93,8 +91,6 @@ bool ui_settings_load(ui_settings_t *s)
     s->usb_readonly = b.usb_readonly ? 1u : 0u;
     s->trig_stop_frames = b.trig_stop_frames;
     s->trig_stop_ms = b.trig_stop_ms;
-    s->wall_unix = b.wall_unix;
-    s->wall_valid = b.wall_valid ? 1u : 0u;
     return true;
 }
 
@@ -112,13 +108,13 @@ bool ui_settings_save(const ui_settings_t *s)
     b.mb_scan_to = s->mb_scan_to;
     b.uart_idle_ms = s->uart_idle_ms;
     b.trig_stop_frames = s->trig_stop_frames;
-    b.wall_valid = s->wall_valid ? 1u : 0u;
+    b.reserved0 = 0;
     b.trig_stop_ms = s->trig_stop_ms;
     b.x_min = s->cal.x_min;
     b.x_max = s->cal.x_max;
     b.y_min = s->cal.y_min;
     b.y_max = s->cal.y_max;
-    b.wall_unix = s->wall_unix;
+    b.reserved1 = 0;
     b.crc = blob_crc(&b);
     if (!w25q_sector_erase(UI_SET_ADDR)) {
         return false;

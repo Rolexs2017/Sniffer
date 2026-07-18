@@ -23,7 +23,6 @@
 #include "ui_settings.h"
 #include "ui_session.h"
 #include "capture_policy.h"
-#include "wall_time.h"
 #include "sys_status.h"
 #include "hw_test.h"
 #include "mb_decode.h"
@@ -108,8 +107,8 @@ static const btn_t s_gn_run  = { 10,  164, 145, 36, NULL };
 static const btn_t s_gn_preset = { 165, 164, 145, 36, "1кГц 50%" };
 static const btn_t s_gn_back = { 10,  208, 300, 28, "Назад" };
 
-static const btn_t s_set_bl_m   = { 10,  48, 70, 40, "-" };
-static const btn_t s_set_bl_p   = { 240, 48, 70, 40, "+" };
+static const btn_t s_set_bl_m   = { 10,  52, 56, 28, "-" };
+static const btn_t s_set_bl_p   = { 254, 52, 56, 28, "+" };
 static const btn_t s_set_cal    = { 10, 88, 145, 28, "Тач" };
 static const btn_t s_set_back   = { 10, 216, 300, 20, "Назад" };
 static const btn_t s_set_diag   = { 165, 88, 145, 28, "Статус" };
@@ -117,8 +116,7 @@ static const btn_t s_set_test   = { 10, 120, 145, 28, "Тест" };
 static const btn_t s_set_idle   = { 165, 120, 145, 28, NULL };
 static const btn_t s_set_scan   = { 10, 152, 145, 28, NULL };
 static const btn_t s_set_usb_ro = { 165, 152, 145, 28, NULL };
-static const btn_t s_set_trig   = { 10, 184, 145, 28, NULL };
-static const btn_t s_set_time   = { 165, 184, 145, 28, NULL };
+static const btn_t s_set_trig   = { 10, 184, 300, 28, NULL };
 static const btn_t s_aux_back   = { 10, 200, 300, 32, "Назад" };
 
 static const btn_t s_sniff_can  = { 10,  40, 145, 36, "CAN" };
@@ -290,10 +288,8 @@ static char s_set_idle_lbl[24];
 static char s_set_scan_lbl[24];
 static char s_set_usb_lbl[24];
 static char s_set_trig_lbl[32];
-static char s_set_time_lbl[24];
 static char s_obd_live[40];
 static ui_settings_t s_settings;
-static uint8_t s_time_step;
 
 static const uint8_t s_bl_levels[] = { 20u, 40u, 60u, 80u, 100u };
 #define BL_LEVEL_COUNT  (sizeof(s_bl_levels) / sizeof(s_bl_levels[0]))
@@ -2551,8 +2547,6 @@ static void settings_persist(void)
     s_settings.brightness = ili9341_get_backlight();
     xpt2046_get_cal(&s_settings.cal);
     s_settings.usb_readonly = usb_msc_is_readonly() ? 1u : 0u;
-    s_settings.wall_valid = wall_time_is_set() ? 1u : 0u;
-    s_settings.wall_unix = wall_time_unix_now();
     (void)ui_settings_save(&s_settings);
 }
 
@@ -2579,21 +2573,6 @@ static void update_settings_labels(void)
              s_settings.usb_readonly ? "RO" : "RW");
     snprintf(s_set_trig_lbl, sizeof(s_set_trig_lbl), "Tr %u/%u",
              (unsigned)s_settings.trig_stop_frames, (unsigned)s_settings.trig_stop_ms);
-    {
-        char t[16];
-        if (!wall_time_is_set()) {
-            snprintf(s_set_time_lbl, sizeof(s_set_time_lbl), "Время");
-        } else {
-            wall_time_format(t, sizeof(t));
-            /* HH:MM from "YYYY-MM-DD HH:MM:SS" */
-            if (strlen(t) >= 16) {
-                snprintf(s_set_time_lbl, sizeof(s_set_time_lbl), "%.5s", t + 11);
-            } else {
-                snprintf(s_set_time_lbl, sizeof(s_set_time_lbl), "%s",
-                         s_time_step ? "+1д" : "+1ч");
-            }
-        }
-    }
 }
 
 static void apply_bl_idx(void)
@@ -2701,7 +2680,7 @@ static void redraw_settings(void)
     {
         uint16_t tw = ili9341_str_width(s_bl_lbl, 2);
         uint16_t tx = (uint16_t)((TFT_WIDTH - tw) / 2u);
-        ili9341_draw_str(tx, 58, s_bl_lbl, COLOR_YELLOW, COLOR_BLACK, 2);
+        ili9341_draw_str(tx, 56, s_bl_lbl, COLOR_YELLOW, COLOR_BLACK, 2);
     }
     draw_button(&s_set_cal, COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_set_diag, COLOR_BLUE, COLOR_WHITE);
@@ -2710,7 +2689,6 @@ static void redraw_settings(void)
     draw_mb_setting_btn(&s_set_scan, s_set_scan_lbl, COLOR_BLUE);
     draw_mb_setting_btn(&s_set_usb_ro, s_set_usb_lbl, COLOR_BLUE);
     draw_mb_setting_btn(&s_set_trig, s_set_trig_lbl, COLOR_BLUE);
-    draw_mb_setting_btn(&s_set_time, s_set_time_lbl, COLOR_BLUE);
     draw_button(&s_set_back, COLOR_DKGRAY, COLOR_WHITE);
     set_status("настройки сохраняются при выходе");
 }
@@ -2819,17 +2797,6 @@ static void cycle_trigger(void)
         s_settings.trig_stop_ms = 0u;
     }
     settings_apply();
-    redraw_settings();
-}
-
-static void cycle_wall_time(void)
-{
-    uint32_t base = wall_time_is_set() ? wall_time_unix_now() : 1735689600u;
-    uint32_t delta = wall_time_is_set() ? (s_time_step ? 86400u : 3600u) : 0u;
-    wall_time_set_unix(base + delta);
-    s_time_step = s_time_step ? 0u : 1u;
-    s_settings.wall_valid = 1u;
-    s_settings.wall_unix = wall_time_unix_now();
     redraw_settings();
 }
 
@@ -4097,8 +4064,6 @@ static void handle_touch(uint16_t x, uint16_t y)
             redraw_settings();
         } else if (hit(&s_set_trig, x, y)) {
             cycle_trigger();
-        } else if (hit(&s_set_time, x, y)) {
-            cycle_wall_time();
         } else if (hit(&s_set_back, x, y)) {
             leave_settings();
         }
@@ -4492,10 +4457,6 @@ bool ui_init(void)
         (void)xpt2046_init();
         xpt2046_set_cal(&s_settings.cal);
         xpt2046_enable(true);
-        wall_time_init();
-        if (s_settings.wall_valid) {
-            wall_time_set_unix(s_settings.wall_unix);
-        }
         cap_policy_reset();
         settings_apply();
     }
