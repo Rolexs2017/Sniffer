@@ -217,12 +217,21 @@ static void mcp_read_rx_frame(uint8_t base)
 bool sniff_can_init(uint32_t bitrate)
 {
     HAL_GPIO_WritePin(W25Q_CS_PORT, W25Q_CS_PIN, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(MCP2515_CS_PORT, MCP2515_CS_PIN, GPIO_PIN_SET);
+    /* После W25Q SPI мог остаться в ERROR/BUSY — иначе «нет MCP2515». */
+    if (hspi1.State != HAL_SPI_STATE_READY) {
+        (void)HAL_SPI_Abort(&hspi1);
+    }
+    spi1_claim_mcp();
     mcp_reset();
 
     /* After reset should be in config mode */
     uint8_t stat = mcp_read(MCP_CANSTAT);
     if ((stat & MCP_REQOP_MASK) != MCP_REQOP_CONFIG) {
         /* retry once */
+        if (hspi1.State != HAL_SPI_STATE_READY) {
+            (void)HAL_SPI_Abort(&hspi1);
+        }
         mcp_reset();
         stat = mcp_read(MCP_CANSTAT);
         if ((stat & MCP_REQOP_MASK) != MCP_REQOP_CONFIG) {
@@ -265,9 +274,16 @@ bool sniff_can_set_opmode(sniff_can_opmode_t mode)
     }
     s_opmode = mode;
     mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, mcp_reqop_for(mode));
-    HAL_Delay(1);
+    HAL_Delay(2);
     {
         uint8_t m = (uint8_t)(mcp_read(MCP_CANSTAT) & MCP_REQOP_MASK);
+        if (m == mcp_reqop_for(mode)) {
+            return true;
+        }
+        /* Повтор: после W25Q/SPI иногда первая запись «глохнет» */
+        mcp_bitmod(MCP_CANCTRL, MCP_REQOP_MASK, mcp_reqop_for(mode));
+        HAL_Delay(2);
+        m = (uint8_t)(mcp_read(MCP_CANSTAT) & MCP_REQOP_MASK);
         return m == mcp_reqop_for(mode);
     }
 }

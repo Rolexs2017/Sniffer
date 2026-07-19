@@ -2013,6 +2013,11 @@ static bool scan_obd_ui_start(uint8_t mask)
     apply_obd_settings();
     update_sobd_rate_lbl();
     sniff_ui_log_clear(&s_sniff_log, NULL);
+    /* Как у сниффера: сначала MCP, потом лог на W25Q (общий SPI1). */
+    if (!sniff_can_init(s_can_rates[s_obd_rate_idx])) {
+        set_status("нет MCP2515");
+        return false;
+    }
     {
         char rs[12];
         uint32_t r = s_can_rates[s_obd_rate_idx];

@@ -19,6 +19,11 @@ static void cs_low(void)
 static void cs_high(void)
 {
     HAL_GPIO_WritePin(W25Q_CS_PORT, W25Q_CS_PIN, GPIO_PIN_SET);
+}
+
+static void bus_end(void)
+{
+    /* После полной операции W25Q — вернуть лимит MCP (claim_mcp тоже ставит). */
     spi1_release();
 }
 
@@ -75,6 +80,7 @@ static void w25q_soft_reset(void)
     cs_low();
     (void)xfer(0x99); /* Reset */
     cs_high();
+    bus_end();
     HAL_Delay(1);
 }
 
@@ -112,9 +118,11 @@ uint32_t w25q_jedec_id(void)
     cs_low();
     if (!spi_tx(&cmd, 1) || !spi_rx(idb, 3)) {
         cs_high();
+        bus_end();
         return 0xFFFFFFFFu;
     }
     cs_high();
+    bus_end();
     return ((uint32_t)idb[0] << 16) | ((uint32_t)idb[1] << 8) | (uint32_t)idb[2];
 }
 
@@ -139,6 +147,7 @@ bool w25q_init(void)
     s_ok = (id != 0u) && (id != 0x00FFFFFFu) && (id != 0xFFFFFFFFu) &&
            (((id & 0xFFFF00u) == 0xEF4000u) || ((id >> 16) == 0xEFu) ||
             ((id & 0xFF0000u) != 0u));
+    bus_end();
     return s_ok;
 }
 
@@ -164,9 +173,11 @@ bool w25q_read(uint32_t addr, uint8_t *buf, size_t len)
     cs_low();
     if (!spi_tx(hdr, sizeof(hdr)) || !spi_rx(buf, len)) {
         cs_high();
+        bus_end();
         return false;
     }
     cs_high();
+    bus_end();
     return true;
 }
 
@@ -210,6 +221,7 @@ bool w25q_write(uint32_t addr, const uint8_t *buf, size_t len)
             chunk = len;
         }
         if (!w25q_page_program(addr, buf, chunk)) {
+            bus_end();
             (void)w25q_init();
             return false;
         }
@@ -218,6 +230,7 @@ bool w25q_write(uint32_t addr, const uint8_t *buf, size_t len)
         len -= chunk;
         watchdog_kick();
     }
+    bus_end();
     return true;
 }
 
@@ -235,12 +248,15 @@ bool w25q_sector_erase(uint32_t addr)
     cs_low();
     if (!spi_tx(hdr, sizeof(hdr))) {
         cs_high();
+        bus_end();
         return false;
     }
     cs_high();
     if (!wait_busy(2000u)) {
+        bus_end();
         (void)w25q_init();
         return false;
     }
+    bus_end();
     return true;
 }
