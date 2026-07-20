@@ -57,8 +57,3 @@ void spi1_w25q_boost(bool on)
         s_owner = 0;
     }
 }
-
-bool spi1_w25q_boost_active(void)
-{
-    return s_boost != 0;
-}

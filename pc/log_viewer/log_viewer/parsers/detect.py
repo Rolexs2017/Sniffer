@@ -32,6 +32,10 @@ _NAME_MAP = {
     "OBDMAP.SNF": Protocol.OBD,
     "OBDMAP2.TXT": Protocol.OBD,
     "OBDMAP2.SNF": Protocol.OBD,
+    "CANMAP.TXT": Protocol.CAN,
+    "CANMAP.SNF": Protocol.CAN,
+    "CANMAP2.TXT": Protocol.CAN,
+    "CANMAP2.SNF": Protocol.CAN,
     "ODBMAP.TXT": Protocol.OBD,
     "ODBMAP.SNF": Protocol.OBD,
     "ODBMAP2.TXT": Protocol.OBD,
@@ -71,7 +75,7 @@ _SESSION_RE = re.compile(
     r"#\s*SESSION\s+(CAN|Modbus|UART|I2C|OBD(?:/UDS)?)\b",
     re.IGNORECASE,
 )
-_MAP_RE = re.compile(r"#\s*MAP\s+(MB|I2C)\b", re.IGNORECASE)
+_MAP_RE = re.compile(r"#\s*MAP\s+(MB|I2C|CAN)\b", re.IGNORECASE)
 
 
 def detect_from_name(path: str | Path) -> Protocol | None:
@@ -99,8 +103,16 @@ def detect_from_text(text: str) -> Protocol | None:
                 return Protocol.I2C
         m = _MAP_RE.match(s)
         if m:
-            return Protocol.MAP_MB if m.group(1).upper() == "MB" else Protocol.MAP_I2C
+            key = m.group(1).upper()
+            if key == "MB":
+                return Protocol.MAP_MB
+            if key == "I2C":
+                return Protocol.MAP_I2C
+            if key == "CAN":
+                return Protocol.CAN
         # эвристики по строкам кадров
+        if re.match(r"^ID\s+0x", s, re.I) and "ext=" in s.lower():
+            return Protocol.CAN
         if re.match(r"^(RX|TX)\s+\(id-0x", s, re.I):
             if "svc-" in s.lower() or "pid-" in s.lower():
                 return Protocol.OBD

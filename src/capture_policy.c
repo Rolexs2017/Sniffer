@@ -26,7 +26,7 @@ void cap_session_begin(void)
     s_stats.t0_ms = HAL_GetTick();
 }
 
-static bool filt_pass(bool match)
+bool cap_should_log(bool match)
 {
     if (s_filt.mode == CAP_FILT_ALL) {
         return true;
@@ -37,29 +37,14 @@ static bool filt_pass(bool match)
     return !match;
 }
 
-bool cap_should_log(bool match)
-{
-    if (!filt_pass(match)) {
-        cap_note_filtered();
-        return false;
-    }
-    return true;
-}
-
 void cap_note_ui_frame(void)
 {
     s_stats.frames_ui++;
 }
 
-void cap_note_file_bytes(uint16_t n)
+void cap_note_file_frame(void)
 {
     s_stats.frames_file++;
-    s_stats.bytes_file += n;
-}
-
-void cap_note_filtered(void)
-{
-    s_stats.filtered++;
 }
 
 void cap_filter_cycle_mode(void)

@@ -196,14 +196,3 @@ def encrypt_snf(plain: bytes, uid: bytes | None = None, iv: bytes | None = None,
     hdr = pack_header(uid, iv, len(plain), kind)
     cipher = xor_crypt(key, iv, 0, plain)
     return hdr + cipher
-
-
-def read_snf_text(path: str | Path) -> str:
-    data = Path(path).read_bytes()
-    plain = expand_bin1_plaintext(decrypt_snf(data))
-    for enc in ("utf-8", "utf-8-sig", "cp1251", "latin-1"):
-        try:
-            return plain.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return plain.decode("latin-1", errors="replace")

@@ -165,13 +165,3 @@ bool sniff_uart_cap_pop_frame(sniff_uart_cap_t *c, uint8_t *out, uint16_t *len,
     c->frames.r = (uint8_t)((c->frames.r + 1u) % SNIFF_UART_FRAME_RING);
     return true;
 }
-
-uint32_t sniff_uart_cap_drop_bytes(const sniff_uart_cap_t *c)
-{
-    return c->rx.drop_bytes;
-}
-
-uint32_t sniff_uart_cap_drop_frames(const sniff_uart_cap_t *c)
-{
-    return c->frames.drop_frames;
-}

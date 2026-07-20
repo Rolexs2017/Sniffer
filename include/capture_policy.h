@@ -1,6 +1,6 @@
 /**
  * @file capture_policy.h
- * @brief Фильтр записи + статистика сессии (без триггеров — анализ на ПК).
+ * @brief Фильтр записи + статистика сессии (анализ на ПК).
  */
 #ifndef CAPTURE_POLICY_H
 #define CAPTURE_POLICY_H
@@ -35,8 +35,6 @@ typedef struct {
 typedef struct {
     uint32_t frames_ui;
     uint32_t frames_file;
-    uint32_t bytes_file;
-    uint32_t filtered;
     uint32_t t0_ms;
 } cap_stats_t;
 
@@ -49,8 +47,7 @@ void cap_session_begin(void);
 /** Решение: писать ли кадр в файл. match=true если кадр «интересный». */
 bool cap_should_log(bool match);
 void cap_note_ui_frame(void);
-void cap_note_file_bytes(uint16_t n);
-void cap_note_filtered(void);
+void cap_note_file_frame(void);
 
 void cap_filter_cycle_mode(void);
 const char *cap_filter_mode_label(void);

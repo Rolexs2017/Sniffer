@@ -56,8 +56,6 @@ void sniff_uart_cap_on_byte(sniff_uart_cap_t *c, uint8_t b);
 uint8_t sniff_uart_cap_assemble(sniff_uart_cap_t *c);
 bool sniff_uart_cap_pop_frame(sniff_uart_cap_t *c, uint8_t *out, uint16_t *len,
                               uint16_t out_max);
-uint32_t sniff_uart_cap_drop_bytes(const sniff_uart_cap_t *c);
-uint32_t sniff_uart_cap_drop_frames(const sniff_uart_cap_t *c);
 
 #ifdef __cplusplus
 }

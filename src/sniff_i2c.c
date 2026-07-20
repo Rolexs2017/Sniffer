@@ -7,7 +7,6 @@
  *   - SDA change  → sniff_i2c_on_sda_edge(sda, scl)
  */
 #include "sniff_i2c.h"
-#include "frame_proto.h"
 #include "sniffer_config.h"
 #include "main.h"
 #include <string.h>
@@ -111,9 +110,9 @@ static void emit_frame(void)
     uint8_t flags = s_flags;
     flags |= SNIFF_I2C_EV_START | SNIFF_I2C_EV_STOP;
     if (s_read) {
-        flags |= FP_I2C_FLAG_READ;
+        flags |= SNIFF_I2C_FLAG_READ;
     }
-    if (!(flags & FP_I2C_FLAG_NACK)) {
+    if (!(flags & SNIFF_I2C_FLAG_NACK)) {
         flags |= SNIFF_I2C_EV_ADDR_ACK;
     }
 
@@ -123,7 +122,7 @@ static void emit_frame(void)
         s_overload++; /* выше софт-декода ~100–150 kHz */
     }
 
-    if (s_len > 0 || (flags & FP_I2C_FLAG_NACK)) {
+    if (s_len > 0 || (flags & SNIFF_I2C_FLAG_NACK)) {
         ring_push(s_addr, flags, s_buf, (uint8_t)s_len, khz);
     }
 }
@@ -206,7 +205,7 @@ void sniff_i2c_on_scl_rise(void)
 
     case I2C_ACK_ADDR:
         if (sda) {
-            s_flags |= FP_I2C_FLAG_NACK;
+            s_flags |= SNIFF_I2C_FLAG_NACK;
         }
         s_st = I2C_DATA;
         s_shift = 0;
@@ -227,7 +226,7 @@ void sniff_i2c_on_scl_rise(void)
 
     case I2C_ACK_DATA:
         if (sda) {
-            s_flags |= FP_I2C_FLAG_NACK;
+            s_flags |= SNIFF_I2C_FLAG_NACK;
         }
         s_st = I2C_DATA;
         s_shift = 0;
@@ -264,7 +263,7 @@ void sniff_i2c_poll(void)
         s_ring_r = (uint8_t)((s_ring_r + 1u) % I2C_RING_N);
         __set_PRIMASK(primask);
         if (s_frame_hook) {
-            bool is_read = (f.flags & FP_I2C_FLAG_READ) != 0;
+            bool is_read = (f.flags & SNIFF_I2C_FLAG_READ) != 0;
             s_frame_hook(f.addr, is_read, f.data, f.len, f.flags, f.scl_khz);
         }
     }

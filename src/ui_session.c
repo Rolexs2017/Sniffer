@@ -21,11 +21,9 @@ static void flog_begin_session(const char *proto, const char *params)
         snprintf(hdr, sizeof(hdr), "# SESSION %s\r\n", proto);
     }
     (void)storage_log_write(hdr, (uint16_t)strlen(hdr));
-    cap_note_file_bytes((uint16_t)strlen(hdr));
     {
         static const char fmt[] = "# FMT bin1\r\n";
         (void)storage_log_write(fmt, (uint16_t)(sizeof(fmt) - 1u));
-        cap_note_file_bytes((uint16_t)(sizeof(fmt) - 1u));
     }
 }
 
@@ -52,7 +50,7 @@ static void write_log_line(const char *body)
         return;
     }
     (void)storage_log_write(body, (uint16_t)strlen(body));
-    cap_note_file_bytes((uint16_t)strlen(body));
+    cap_note_file_frame();
 }
 
 void ui_session_flog_line(const char *body)
@@ -104,7 +102,7 @@ bool ui_session_flog_bin(uint8_t type, const uint8_t *meta, uint8_t meta_len,
         n = (uint16_t)(n + data_len);
     }
     (void)storage_log_write(buf, n);
-    cap_note_file_bytes(n);
+    cap_note_file_frame();
     return true;
 }
 
@@ -123,35 +121,6 @@ void ui_session_format_stats(char *dst, uint16_t dst_sz)
              (unsigned long)sec,
              (unsigned long)s->frames_ui,
              (unsigned long)s->frames_file);
-}
-
-uint16_t ui_session_hex_bytes(char *dst, uint16_t dst_sz,
-                              const uint8_t *data, uint16_t len, uint16_t max_bytes)
-{
-    static const char hx[] = "0123456789ABCDEF";
-    uint16_t n;
-    uint16_t i;
-
-    if (!dst || dst_sz == 0) {
-        return 0;
-    }
-    dst[0] = '\0';
-    if (!data || len == 0 || dst_sz < 3) {
-        return 0;
-    }
-    n = len;
-    if (n > max_bytes) {
-        n = max_bytes;
-    }
-    if ((uint16_t)(n * 2u + 1u) > dst_sz) {
-        n = (uint16_t)((dst_sz - 1u) / 2u);
-    }
-    for (i = 0; i < n; i++) {
-        dst[i * 2u]     = hx[data[i] >> 4];
-        dst[i * 2u + 1] = hx[data[i] & 0x0Fu];
-    }
-    dst[n * 2u] = '\0';
-    return n;
 }
 
 bool ui_session_ui_log_ok(uint32_t period_ms)

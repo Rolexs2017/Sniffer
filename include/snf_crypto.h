@@ -55,9 +55,6 @@ void snf_xor_crypt(const uint8_t key[SNF_KEY_SIZE],
 bool snf_name_is_snf(const char *name_8_3);
 void snf_build_name(char out[13], const char *stem, bool plain_txt);
 
-bool snf_decrypt_blob(const uint8_t *file, uint32_t file_sz,
-                      uint8_t *plain_out, uint32_t plain_cap, uint32_t *plain_len_out);
-
 /** Короткий XOR round-trip (для self-test). */
 bool snf_selftest(void);
 

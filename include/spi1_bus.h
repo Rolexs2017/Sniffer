@@ -34,7 +34,6 @@ void spi1_release(void);
 
 /** USB MSC: SPI1 на максимум, MCP не снижает скорость. */
 void spi1_w25q_boost(bool on);
-bool spi1_w25q_boost_active(void);
 
 #ifdef __cplusplus
 }

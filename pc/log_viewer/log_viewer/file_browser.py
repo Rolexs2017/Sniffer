@@ -16,6 +16,7 @@ KNOWN_NAMES = (
     "OBD2.SNF",
     "OBDMAP.SNF",
     "OBDMAP2.SNF",
+    "CANMAP.SNF",
     "MBMAP.SNF",
     "I2CMAP.SNF",
 )
@@ -24,7 +25,7 @@ _KNOWN_STEMS = frozenset(
     {
         "CAN", "CAN2", "MB", "MB2", "UART", "UART2",
         "I2C", "I2C2", "OBD", "OBD2", "OBDMAP", "OBDMAP2",
-        "MBMAP", "I2CMAP", "ODBMAP", "ODBMAP2",
+        "CANMAP", "CANMAP2", "MBMAP", "I2CMAP", "ODBMAP", "ODBMAP2",
     }
 )
 

@@ -158,28 +158,6 @@ void snf_build_name(char out[13], const char *stem, bool plain_txt)
     snprintf(out, 13, "%s.%s", s, plain_txt ? "TXT" : "SNF");
 }
 
-bool snf_decrypt_blob(const uint8_t *file, uint32_t file_sz,
-                      uint8_t *plain_out, uint32_t plain_cap, uint32_t *plain_len_out)
-{
-    snf_header_t h;
-    uint8_t key[SNF_KEY_SIZE];
-    if (!file || file_sz < SNF_HEADER_SIZE || !plain_out) {
-        return false;
-    }
-    if (!snf_header_parse(file, &h)) {
-        return false;
-    }
-    if (h.plain_len > plain_cap || (SNF_HEADER_SIZE + h.plain_len) > file_sz) {
-        return false;
-    }
-    snf_derive_key(h.uid, key);
-    snf_xor_crypt(key, h.iv, 0, file + SNF_HEADER_SIZE, plain_out, h.plain_len);
-    if (plain_len_out) {
-        *plain_len_out = h.plain_len;
-    }
-    return true;
-}
-
 bool snf_selftest(void)
 {
     uint8_t uid[SNF_UID_SIZE];

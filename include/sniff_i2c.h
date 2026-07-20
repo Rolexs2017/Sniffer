@@ -11,10 +11,11 @@
 extern "C" {
 #endif
 
-/* Доп. флаги поверх FP_I2C_FLAG_READ / NACK */
-#define SNIFF_I2C_EV_START   (1u << 2)
-#define SNIFF_I2C_EV_STOP    (1u << 3)
-#define SNIFF_I2C_EV_ADDR_ACK (1u << 4) /* адрес подтверждён (не NACK) */
+#define SNIFF_I2C_FLAG_READ     (1u << 0)
+#define SNIFF_I2C_FLAG_NACK     (1u << 1)
+#define SNIFF_I2C_EV_START      (1u << 2)
+#define SNIFF_I2C_EV_STOP       (1u << 3)
+#define SNIFF_I2C_EV_ADDR_ACK   (1u << 4) /* адрес подтверждён (не NACK) */
 
 bool sniff_i2c_init(void);
 void sniff_i2c_enable(bool on);

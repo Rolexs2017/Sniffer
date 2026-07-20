@@ -14,8 +14,8 @@
 #include "scan_i2c.h"
 #include "scan_modbus.h"
 #include "scan_obd.h"
+#include "scan_can.h"
 #include "mb_rtu.h"
-#include "frame_proto.h"
 #include "usb_msc.h"
 #include "storage_msc.h"
 #include "auto_baud.h"
@@ -55,6 +55,8 @@ typedef enum {
     UI_SCAN_MB_LIST,
     UI_SCAN_MB_MAP,
     UI_SCAN_OBD,
+    UI_SCAN_CAN,
+    UI_SCAN_CAN_LIST,
     UI_USB,
     UI_SETTINGS,
     UI_CAL,
@@ -121,7 +123,6 @@ static const btn_t s_set_test   = { 10, 120, 145, 28, "Тест" };
 static const btn_t s_set_idle   = { 165, 120, 145, 28, NULL };
 static const btn_t s_set_scan   = { 10, 152, 145, 28, NULL };
 static const btn_t s_set_usb_ro = { 165, 152, 145, 28, NULL };
-/* s_set_trig / s_set_logfmt убраны — анализ на ПК, запись только .SNF */
 static const btn_t s_aux_back   = { 10, 200, 300, 32, "Назад" };
 
 static const btn_t s_sniff_can  = { 10,  40, 145, 36, "CAN" };
@@ -144,17 +145,21 @@ static const btn_t s_run_pause = { 86, 40, 72, 32, NULL };
 static const btn_t s_run_mark  = { 162, 40, 72, 32, "Мет" };
 static const btn_t s_run_clear = { 238, 40, 72, 32, "Сбр" };
 
-#define SNIFF_LOG_IDLE_Y0     140u
-#define SNIFF_LOG_IDLE_LINES  3u
-#define SNIFF_LOG_RUN_Y0      140u
-#define SNIFF_LOG_RUN_LINES   3u
-#define SNIFF_LOG_LINE_H      18u
-#define SNIFF_LOG_SCALE       2u
+#define SNIFF_LOG_Y0     140u
+#define SNIFF_LOG_LINES_SHOW  3u
 
-static const btn_t s_menu_i2c = { 10,  40, 300, 36, "I2C" };
-static const btn_t s_menu_mb  = { 10,  80, 300, 36, "Modbus RTU" };
-static const btn_t s_menu_obd = { 10, 120, 300, 36, "OBD" };
-static const btn_t s_menu_back = { 10, 164, 300, 32, "Назад" };
+static const btn_t s_menu_i2c = { 10,  40, 300, 32, "I2C" };
+static const btn_t s_menu_mb  = { 10,  76, 300, 32, "Modbus RTU" };
+static const btn_t s_menu_can = { 10, 112, 300, 32, "CAN" };
+static const btn_t s_menu_obd = { 10, 148, 300, 32, "OBD" };
+static const btn_t s_menu_back = { 10, 188, 300, 28, "Назад" };
+
+/* Сканер CAN (пассивный ID) */
+static const btn_t s_scan_can_rate = { 10,  40, 300, 28, NULL };
+static const btn_t s_scan_can_dur  = { 10,  72, 300, 28, NULL };
+static const btn_t s_scan_can_run  = { 10, 108, 145, 28, "Старт" };
+static const btn_t s_scan_can_stop = { 165, 108, 145, 28, "Стоп" };
+static const btn_t s_scan_can_back = { 10, 144, 300, 28, "Назад" };
 
 /* Сканер OBD */
 static const btn_t s_sobd_rate = { 10,  40, 300, 28, NULL };
@@ -235,6 +240,7 @@ static const char *const s_log_names[] = {
     "OBD2.SNF",
     "OBDMAP.SNF",
     "OBDMAP2.SNF",
+    "CANMAP.SNF",
     "I2CMAP.SNF",
     "MBMAP.SNF",
 };
@@ -262,7 +268,7 @@ static char s_sc_run_lbl[12];
 static char s_sc_trig_lbl[12];
 static char s_gn_run_lbl[12];
 static uint32_t s_scope_last_draw_ms;
-static uint8_t s_scan_sel; /* KEY: 0=I2C 1=MB 2=OBD */
+static uint8_t s_scan_sel; /* KEY: 0=I2C 1=MB 2=CAN 3=OBD */
 static uint8_t s_sniff_sel; /* KEY: 0..4 CAN/UART/Modbus/I2C/OBD */
 static uint8_t s_usb_confirm; /* 0=нет 1=формат 2=очистка логов */
 static uint8_t s_sobd_confirm; /* 1=очистка DTC */
@@ -290,7 +296,18 @@ static uint8_t s_scan_found[SCAN_DEV_MAX];
 static uint8_t s_scan_found_n;
 static uint8_t s_scan_list_page;
 static uint8_t s_scan_dev_sel;
-static char    s_dev_lbl[5][20];
+static char    s_dev_lbl[5][28];
+
+static uint8_t s_scan_can_active;
+static uint8_t s_scan_can_rate_idx;
+static uint8_t s_scan_can_dur_idx; /* 0=5s 1=15s 2=30s 3=∞ */
+static uint8_t s_scan_can_list_page;
+static char    s_scan_can_rate_lbl[24];
+static char    s_scan_can_dur_lbl[24];
+static char    s_scan_can_prog[48];
+
+static const uint32_t s_scan_can_durs_ms[] = { 5000u, 15000u, 30000u, 0u };
+#define SCAN_CAN_DUR_COUNT  4u
 
 static uint8_t  s_map_i2c_width8;   /* 1=8bit 0=16bit */
 static uint8_t  s_map_i2c_start_i;  /* index into starts */
@@ -485,6 +502,9 @@ static void redraw_scan_i2c(void);
 static void redraw_scan_mb(void);
 static void redraw_scan_obd(void);
 static void scan_obd_ui_stop(void);
+static void redraw_scan_can(void);
+static void redraw_scan_can_list(void);
+static void scan_can_ui_stop(void);
 static void redraw_scan_dev_list(bool i2c);
 static void redraw_scan_map(bool i2c);
 static void redraw_usb(void);
@@ -535,6 +555,9 @@ static void sniff_ui_stop_all(void)
     }
     if (s_sobd_active) {
         scan_obd_ui_stop();
+    }
+    if (s_scan_can_active) {
+        scan_can_ui_stop();
     }
     sniff_app_set_channels(0);
 }
@@ -705,9 +728,7 @@ static void mb_log_clear(void) { sniff_ui_log_clear(&s_sniff_log, &s_mb_frame_co
 static void mb_log_push(const char *line) { sniff_ui_log_push(&s_sniff_log, line); }
 static void mb_log_draw(void)
 {
-    uint16_t y0 = s_mb_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
-    uint8_t n = s_mb_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
-    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_MARK, y0, n);
+    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_MARK, SNIFF_LOG_Y0, SNIFF_LOG_LINES_SHOW);
 }
 
 static void on_mb_rs485_frame(const uint8_t *data, uint16_t len)
@@ -923,9 +944,7 @@ static void ua_log_clear(void) { sniff_ui_log_clear(&s_sniff_log, &s_ua_frame_co
 static void ua_log_push(const char *line) { sniff_ui_log_push(&s_sniff_log, line); }
 static void ua_log_draw(void)
 {
-    uint16_t y0 = s_ua_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
-    uint8_t n = s_ua_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
-    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_CYAN, y0, n);
+    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_CYAN, SNIFF_LOG_Y0, SNIFF_LOG_LINES_SHOW);
 }
 
 static void on_ua_frame(const uint8_t *data, uint16_t len)
@@ -1102,9 +1121,7 @@ static void i2_log_clear(void) { sniff_ui_log_clear(&s_sniff_log, &s_i2_frame_co
 static void i2_log_push(const char *line) { sniff_ui_log_push(&s_sniff_log, line); }
 static void i2_log_draw(void)
 {
-    uint16_t y0 = s_i2_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
-    uint8_t n = s_i2_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
-    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_MARK, y0, n);
+    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_MARK, SNIFF_LOG_Y0, SNIFF_LOG_LINES_SHOW);
 }
 
 static void on_i2_frame(uint8_t addr, bool is_read, const uint8_t *data, uint16_t len,
@@ -1124,7 +1141,7 @@ static void on_i2_frame(uint8_t addr, bool is_read, const uint8_t *data, uint16_
     cap_note_ui_frame();
     const char *tag = is_read ? "RX" : "TX";
     char mark = is_read ? '<' : '>';
-    const char *ack = (flags & FP_I2C_FLAG_NACK) ? "NACK" : "ACK";
+    const char *ack = (flags & SNIFF_I2C_FLAG_NACK) ? "NACK" : "ACK";
 
     if (!s_i2_paused) {
         bool show = true;
@@ -1320,9 +1337,7 @@ static void can_log_clear(void) { sniff_ui_log_clear(&s_sniff_log, &s_can_frame_
 static void can_log_push(const char *line) { sniff_ui_log_push(&s_sniff_log, line); }
 static void can_log_draw(void)
 {
-    uint16_t y0 = s_can_running ? SNIFF_LOG_RUN_Y0 : SNIFF_LOG_IDLE_Y0;
-    uint8_t n = s_can_running ? SNIFF_LOG_RUN_LINES : SNIFF_LOG_IDLE_LINES;
-    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_CYAN, y0, n);
+    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_CYAN, SNIFF_LOG_Y0, SNIFF_LOG_LINES_SHOW);
 }
 
 static void on_can_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
@@ -1534,9 +1549,7 @@ static void obd_log_clear(void) { sniff_ui_log_clear(&s_sniff_log, &s_obd_frame_
 static void obd_log_push(const char *line) { sniff_ui_log_push(&s_sniff_log, line); }
 static void obd_log_draw(void)
 {
-    uint16_t y0 = SNIFF_LOG_IDLE_Y0;
-    uint8_t n = SNIFF_LOG_IDLE_LINES;
-    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_OBD, y0, n);
+    sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_OBD, SNIFF_LOG_Y0, SNIFF_LOG_LINES_SHOW);
 }
 
 static void on_obd_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t *data)
@@ -1586,7 +1599,7 @@ static void on_obd_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
         snprintf(s_obd_live, sizeof(s_obd_live), "%s", summary);
     }
 
-    if (!s_obd_paused) {
+    if (!s_obd_paused && ui_session_ui_log_ok(50u)) {
         char line[OBD_LOG_COLS];
         if (decoded) {
             snprintf(line, sizeof(line), "%c%s %03lX %s%s",
@@ -1881,6 +1894,9 @@ static void go_scan_menu(void)
     if (s_sobd_active) {
         scan_obd_ui_stop();
     }
+    if (s_scan_can_active) {
+        scan_can_ui_stop();
+    }
     s_screen = UI_SCAN_MENU;
     redraw_scan_menu();
 }
@@ -2029,6 +2045,181 @@ static void go_scan_obd(void)
     redraw_scan_obd();
 }
 
+static void update_scan_can_labels(void)
+{
+    uint32_t r = s_can_rates[s_scan_can_rate_idx % CAN_RATE_COUNT];
+    uint32_t dur = s_scan_can_durs_ms[s_scan_can_dur_idx % SCAN_CAN_DUR_COUNT];
+    if (r >= 1000000u) {
+        snprintf(s_scan_can_rate_lbl, sizeof(s_scan_can_rate_lbl), "bitrate 1M");
+    } else {
+        snprintf(s_scan_can_rate_lbl, sizeof(s_scan_can_rate_lbl), "bitrate %luk",
+                 (unsigned long)(r / 1000u));
+    }
+    if (dur == 0u) {
+        snprintf(s_scan_can_dur_lbl, sizeof(s_scan_can_dur_lbl), "время ∞");
+    } else {
+        snprintf(s_scan_can_dur_lbl, sizeof(s_scan_can_dur_lbl), "время %lus",
+                 (unsigned long)(dur / 1000u));
+    }
+}
+
+static void scan_can_write_map_log(void)
+{
+    const scan_can_entry_t *e = scan_can_entries();
+    uint16_t n = scan_can_count();
+    char line[128];
+    uint16_t i;
+
+    if (!storage_log_is_open() || !e) {
+        return;
+    }
+    snprintf(line, sizeof(line), "# MAP CAN rate=%s ids=%u%s\r\n",
+             s_scan_can_rate_lbl, (unsigned)n,
+             scan_can_overflow() ? " FULL" : "");
+    ui_session_flog_line(line);
+    for (i = 0; i < n; i++) {
+        char hex[24];
+        uint8_t d = e[i].dlc;
+        uint8_t k;
+        hex[0] = 0;
+        if (d > 8u) {
+            d = 8u;
+        }
+        for (k = 0; k < d; k++) {
+            snprintf(&hex[k * 2u], 3, "%02X", e[i].data[k]);
+        }
+        if (e[i].ext) {
+            snprintf(line, sizeof(line),
+                     "ID 0x%lX ext=1 rtr=%u n=%lu dlc=%u datd-%s\r\n",
+                     (unsigned long)e[i].id, (unsigned)e[i].rtr,
+                     (unsigned long)e[i].count, (unsigned)e[i].dlc, hex);
+        } else {
+            snprintf(line, sizeof(line),
+                     "ID 0x%lX ext=0 rtr=%u n=%lu dlc=%u datd-%s\r\n",
+                     (unsigned long)e[i].id, (unsigned)e[i].rtr,
+                     (unsigned long)e[i].count, (unsigned)e[i].dlc, hex);
+        }
+        ui_session_flog_line(line);
+    }
+}
+
+static void scan_can_ui_stop(void)
+{
+    scan_can_stop();
+    sniff_can_set_frame_hook(NULL);
+    (void)sniff_can_set_opmode(SNIFF_CAN_MODE_LISTEN);
+    (void)storage_log_end();
+    sniff_app_set_channels(0);
+    s_scan_can_active = 0;
+}
+
+static void go_scan_can_list(void)
+{
+    s_screen = UI_SCAN_CAN_LIST;
+    s_scan_can_list_page = 0;
+    redraw_scan_can_list();
+}
+
+static void scan_can_ui_finish_if_done(void)
+{
+    scan_can_state_t st = scan_can_state();
+    if (!s_scan_can_active) {
+        return;
+    }
+    if (st == SCAN_CAN_RUNNING) {
+        return;
+    }
+    scan_can_write_map_log();
+    (void)storage_log_end();
+    sniff_app_set_channels(0);
+    sniff_can_set_frame_hook(NULL);
+    (void)sniff_can_set_opmode(SNIFF_CAN_MODE_LISTEN);
+    s_scan_can_active = 0;
+    go_scan_can_list();
+    if (st == SCAN_CAN_DONE) {
+        set_status(scan_can_overflow() ? "готово (таблица полна)" : "скан завершён");
+    } else if (st == SCAN_CAN_ERROR) {
+        set_status("ошибка скана");
+    } else {
+        set_status("остановлено");
+    }
+}
+
+static bool scan_can_ui_start(void)
+{
+    char p[40];
+    char logn[13];
+    uint32_t dur;
+
+    if (usb_msc_is_active()) {
+        set_status("сначала выйди из USB");
+        return false;
+    }
+    sniff_ui_stop_all();
+    settings_apply();
+    update_scan_can_labels();
+    dur = s_scan_can_durs_ms[s_scan_can_dur_idx % SCAN_CAN_DUR_COUNT];
+
+    if (!sniff_can_init(s_can_rates[s_scan_can_rate_idx % CAN_RATE_COUNT])) {
+        set_status("нет MCP2515");
+        return false;
+    }
+    snprintf(p, sizeof(p), "%s %s", s_scan_can_rate_lbl, s_scan_can_dur_lbl);
+    log_name_active(logn, "CANMAP");
+    if (!ui_session_begin(logn, "CAN", p)) {
+        set_status("ошибка файла лога");
+        return false;
+    }
+    sniff_app_set_channels(SNIFF_CH_CAN);
+    if (!scan_can_begin(s_can_rates[s_scan_can_rate_idx % CAN_RATE_COUNT], dur)) {
+        char st[40];
+        (void)storage_log_end();
+        sniff_app_set_channels(0);
+        scan_can_status_text(st, sizeof(st));
+        set_status(st[0] ? st : "ошибка скана");
+        return false;
+    }
+    s_scan_can_active = 1;
+    return true;
+}
+
+static void go_scan_can(void)
+{
+    if (s_scan_can_rate_idx >= CAN_RATE_COUNT) {
+        s_scan_can_rate_idx = 1;
+    }
+    update_scan_can_labels();
+    s_screen = UI_SCAN_CAN;
+    redraw_scan_can();
+}
+
+static void scan_can_open_sniff(uint16_t idx)
+{
+    const scan_can_entry_t *e = scan_can_entries();
+    cap_filter_t *f;
+
+    if (!e || idx >= scan_can_count()) {
+        return;
+    }
+    f = cap_filter();
+    f->mode = CAP_FILT_ALL;
+    f->can_use = 1u;
+    f->can_id = e[idx].id;
+    f->can_mask = e[idx].ext ? 0x1FFFFFFFu : 0x7FFu;
+    f->i2c_use = 0u;
+    f->mb_use = 0u;
+    f->uart_use = 0u;
+
+    s_can_rate_idx = s_scan_can_rate_idx % CAN_RATE_COUNT;
+    s_screen = UI_SNIFF_CAN;
+    can_log_clear();
+    can_sniff_start();
+    redraw_sniff_can();
+    if (s_can_running) {
+        set_status(storage_log_is_open() ? "sniff → CAN id" : "sniff live");
+    }
+}
+
 static void go_scan_i2c_list(void)
 {
     if (s_i2_running) {
@@ -2105,11 +2296,11 @@ static void map_apply_addr_filter(bool i2c)
     }
 }
 
-/** Лог на карте: scale=1, иначе 5 строк не влезают / выглядят пусто. */
+/** Лог на карте: scale=1, до 3 строк (размер кольца). */
 static void map_draw_sniff_log(void)
 {
     const uint16_t y0 = 104;
-    const uint8_t max_lines = 5;
+    const uint8_t max_lines = SNIFF_LOG_LINES_SHOW;
     const uint16_t line_h = 14;
     ili9341_fill_rect(8, y0, 304, (uint16_t)(max_lines * line_h), COLOR_BLACK);
     if (s_sniff_log.count == 0) {
@@ -3167,9 +3358,80 @@ static void redraw_scan_menu(void)
     draw_header("Сканер");
     draw_button(&s_menu_i2c, (s_scan_sel == 0) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_menu_mb,  (s_scan_sel == 1) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
-    draw_button(&s_menu_obd, (s_scan_sel == 2) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_menu_can, (s_scan_sel == 2) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_menu_obd, (s_scan_sel == 3) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_menu_back, COLOR_DKGRAY, COLOR_WHITE);
     set_status("KEY: выбор / коротко: вход");
+}
+
+static void redraw_scan_can(void)
+{
+    update_scan_can_labels();
+    ili9341_fill(COLOR_BLACK);
+    draw_header("Сканер CAN");
+    draw_mb_setting_btn(&s_scan_can_rate, s_scan_can_rate_lbl,
+                        s_scan_can_active ? COLOR_DKGRAY : COLOR_BLUE);
+    draw_mb_setting_btn(&s_scan_can_dur, s_scan_can_dur_lbl,
+                        s_scan_can_active ? COLOR_DKGRAY : COLOR_BLUE);
+    draw_button(&s_scan_can_run, s_scan_can_active ? COLOR_DKGRAY : COLOR_GREEN, COLOR_WHITE);
+    draw_button(&s_scan_can_stop, s_scan_can_active ? COLOR_ORANGE : COLOR_DKGRAY, COLOR_WHITE);
+    draw_button(&s_scan_can_back, COLOR_DKGRAY, COLOR_WHITE);
+    {
+        char st[40];
+        uint8_t pct = scan_can_progress_pct();
+        scan_can_status_text(st, sizeof(st));
+        if (s_scan_can_active) {
+            snprintf(s_scan_can_prog, sizeof(s_scan_can_prog),
+                     "%u%% IDs=%u load=%u%% %s",
+                     (unsigned)pct, (unsigned)scan_can_count(),
+                     (unsigned)sniff_can_bus_load_pct(),
+                     st[0] ? st : "");
+        } else {
+            snprintf(s_scan_can_prog, sizeof(s_scan_can_prog),
+                     "лог: CANMAP  listen-only");
+        }
+        ili9341_draw_str(8, 184, s_scan_can_prog, COLOR_YELLOW, COLOR_BLACK, 1);
+    }
+    set_status(s_scan_can_active ? "скан…" : "bitrate / время / Старт");
+}
+
+static void redraw_scan_can_list(void)
+{
+    uint16_t n = scan_can_count();
+    const scan_can_entry_t *e = scan_can_entries();
+
+    ili9341_fill(COLOR_BLACK);
+    draw_header("CAN ID");
+    if (n == 0 || !e) {
+        ili9341_draw_str(16, 80, "(нет ID)", COLOR_GRAY, COLOR_BLACK, 1);
+    } else {
+        for (uint8_t i = 0; i < 5u; i++) {
+            uint16_t idx = (uint16_t)(s_scan_can_list_page * 5u + i);
+            if (idx >= n) {
+                ili9341_fill_rect(s_dev_rows[i].x, s_dev_rows[i].y,
+                                  s_dev_rows[i].w, s_dev_rows[i].h, COLOR_BLACK);
+                continue;
+            }
+            if (e[idx].ext) {
+                snprintf(s_dev_lbl[i], sizeof(s_dev_lbl[i]),
+                         "x%lX n=%lu d=%u",
+                         (unsigned long)e[idx].id,
+                         (unsigned long)e[idx].count,
+                         (unsigned)e[idx].dlc);
+            } else {
+                snprintf(s_dev_lbl[i], sizeof(s_dev_lbl[i]),
+                         "%03lX n=%lu d=%u",
+                         (unsigned long)e[idx].id,
+                         (unsigned long)e[idx].count,
+                         (unsigned)e[idx].dlc);
+            }
+            draw_mb_setting_btn(&s_dev_rows[i], s_dev_lbl[i], COLOR_BLUE);
+        }
+    }
+    draw_button(&s_dev_up, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_dev_dn, COLOR_BLUE, COLOR_WHITE);
+    draw_button(&s_dev_back, COLOR_DKGRAY, COLOR_WHITE);
+    set_status("тап: sniff с фильтром ID");
 }
 
 static void draw_sobd_mode_btn(const btn_t *b, uint8_t bit)
@@ -3947,6 +4209,8 @@ static void handle_key(void)
                     go_scan_i2c();
                 } else if (s_scan_sel == 1) {
                     go_scan_mb();
+                } else if (s_scan_sel == 2) {
+                    go_scan_can();
                 } else {
                     go_scan_obd();
                 }
@@ -3954,6 +4218,15 @@ static void handle_key(void)
                 do_scan_i2c();
             } else if (s_screen == UI_SCAN_MB) {
                 do_scan_modbus();
+            } else if (s_screen == UI_SCAN_CAN) {
+                if (!s_scan_can_active) {
+                    if (scan_can_ui_start()) {
+                        redraw_scan_can();
+                    }
+                } else {
+                    scan_can_stop();
+                    scan_can_ui_finish_if_done();
+                }
             } else if (s_screen == UI_SCAN_OBD) {
                 if (s_sobd_confirm) {
                     if (scan_obd_ui_start(SCAN_OBD_MODE_04)) {
@@ -3977,6 +4250,11 @@ static void handle_key(void)
                     } else {
                         go_scan_mb_map(idx);
                     }
+                }
+            } else if (s_screen == UI_SCAN_CAN_LIST) {
+                uint16_t idx = (uint16_t)(s_scan_can_list_page * 5u);
+                if (idx < scan_can_count()) {
+                    scan_can_open_sniff(idx);
                 }
             } else if (s_screen == UI_SCAN_I2C_MAP) {
                 map_sniff_toggle(true);
@@ -4011,12 +4289,15 @@ static void handle_key(void)
                 go_sniff_menu();
                 led_blink(2);
             } else if (s_screen == UI_SCAN_MENU) {
-                s_scan_sel = (uint8_t)((s_scan_sel + 1u) % 3u);
+                s_scan_sel = (uint8_t)((s_scan_sel + 1u) % 4u);
                 redraw_scan_menu();
                 led_blink(3);
             } else if (s_screen == UI_SCAN_I2C || s_screen == UI_SCAN_MB ||
-                       s_screen == UI_SCAN_OBD) {
+                       s_screen == UI_SCAN_OBD || s_screen == UI_SCAN_CAN) {
                 go_scan_menu();
+                led_blink(2);
+            } else if (s_screen == UI_SCAN_CAN_LIST) {
+                go_scan_can();
                 led_blink(2);
             } else if (s_screen == UI_SCAN_I2C_MAP) {
                 go_scan_i2c_list(); /* stop sniff, как тач «Список» */
@@ -4393,11 +4674,75 @@ static void handle_touch(uint16_t x, uint16_t y)
         } else if (hit(&s_menu_mb, x, y)) {
             s_scan_sel = 1;
             go_scan_mb();
-        } else if (hit(&s_menu_obd, x, y)) {
+        } else if (hit(&s_menu_can, x, y)) {
             s_scan_sel = 2;
+            go_scan_can();
+        } else if (hit(&s_menu_obd, x, y)) {
+            s_scan_sel = 3;
             go_scan_obd();
         } else if (hit(&s_menu_back, x, y)) {
             go_home();
+        }
+        return;
+    }
+
+    if (s_screen == UI_SCAN_CAN) {
+        if (s_scan_can_active) {
+            if (hit(&s_scan_can_stop, x, y)) {
+                scan_can_stop();
+                scan_can_ui_finish_if_done();
+            } else if (hit(&s_scan_can_back, x, y)) {
+                scan_can_ui_stop();
+                go_scan_menu();
+            }
+            return;
+        }
+        if (hit(&s_scan_can_rate, x, y)) {
+            s_scan_can_rate_idx = (uint8_t)((s_scan_can_rate_idx + 1u) % CAN_RATE_COUNT);
+            update_scan_can_labels();
+            redraw_scan_can();
+        } else if (hit(&s_scan_can_dur, x, y)) {
+            s_scan_can_dur_idx = (uint8_t)((s_scan_can_dur_idx + 1u) % SCAN_CAN_DUR_COUNT);
+            update_scan_can_labels();
+            redraw_scan_can();
+        } else if (hit(&s_scan_can_run, x, y)) {
+            if (scan_can_ui_start()) {
+                redraw_scan_can();
+            }
+        } else if (hit(&s_scan_can_back, x, y)) {
+            go_scan_menu();
+        }
+        return;
+    }
+
+    if (s_screen == UI_SCAN_CAN_LIST) {
+        uint16_t n = scan_can_count();
+        for (uint8_t i = 0; i < 5u; i++) {
+            if (hit(&s_dev_rows[i], x, y)) {
+                uint16_t idx = (uint16_t)(s_scan_can_list_page * 5u + i);
+                if (idx >= n) {
+                    return;
+                }
+                scan_can_open_sniff(idx);
+                return;
+            }
+        }
+        if (hit(&s_dev_up, x, y)) {
+            if (s_scan_can_list_page > 0) {
+                s_scan_can_list_page--;
+                redraw_scan_can_list();
+            }
+        } else if (hit(&s_dev_dn, x, y)) {
+            uint16_t max_page = (uint16_t)((n + 4u) / 5u);
+            if (max_page > 0) {
+                max_page--;
+            }
+            if (s_scan_can_list_page < max_page) {
+                s_scan_can_list_page++;
+                redraw_scan_can_list();
+            }
+        } else if (hit(&s_dev_back, x, y)) {
+            go_scan_can();
         }
         return;
     }
@@ -4652,6 +4997,10 @@ bool ui_init(void)
     s_can_running = 0;
     s_can_paused = 0;
     can_log_clear();
+    s_scan_can_active = 0;
+    s_scan_can_rate_idx = 1; /* 500k */
+    s_scan_can_dur_idx = 1;  /* 15s */
+    s_scan_can_list_page = 0;
     s_obd_rate_idx = 1; /* 500k */
     s_obd_filt = 0;
     s_obd_running = 0;
@@ -4779,6 +5128,24 @@ void ui_poll(void)
                 }
             }
             scan_obd_ui_finish_if_done();
+        } else if (s_screen == UI_SCAN_CAN && s_scan_can_active) {
+            scan_can_poll();
+            if (now - s_last_status_ms > 400u) {
+                s_last_status_ms = now;
+                {
+                    char st[40];
+                    uint8_t pct = scan_can_progress_pct();
+                    scan_can_status_text(st, sizeof(st));
+                    snprintf(s_scan_can_prog, sizeof(s_scan_can_prog),
+                             "%u%% IDs=%u load=%u%% %s",
+                             (unsigned)pct, (unsigned)scan_can_count(),
+                             (unsigned)sniff_can_bus_load_pct(),
+                             st[0] ? st : "");
+                    ili9341_fill_rect(8, 184, 304, 14, COLOR_BLACK);
+                    ili9341_draw_str(8, 184, s_scan_can_prog, COLOR_YELLOW, COLOR_BLACK, 1);
+                }
+            }
+            scan_can_ui_finish_if_done();
         }
     }
 

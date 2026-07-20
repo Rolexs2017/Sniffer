@@ -64,6 +64,7 @@ static const char *const s_log_stems[] = {
     "CAN",
     "OBD",
     "OBDMAP",
+    "CANMAP",
     "I2CMAP",
     "MBMAP",
 };
@@ -546,14 +547,6 @@ const char *storage_log_last_error(void)
     return s_begin_err ? s_begin_err : "";
 }
 
-uint32_t storage_log_size(void)
-{
-    if (!s_log.open) {
-        return 0u;
-    }
-    return s_snf_active ? s_snf_plain : s_log.file_size;
-}
-
 bool storage_log_delete(const char *name_8_3)
 {
     char name11[11];
@@ -622,7 +615,7 @@ bool storage_log_clear_all(void)
             "OBDSCA.TXT", "OBDSCA.SNF", "OBDSCA2.TXT", "OBDSCA2.SNF",
             "ODBMAP.TXT", "ODBMAP.SNF", "ODBMAP2.TXT", "ODBMAP2.SNF",
             "MB.TXT", "UART.TXT", "I2C.TXT", "CAN.TXT", "OBD.TXT",
-            "OBDMAP.TXT", "I2CMAP.TXT", "MBMAP.TXT",
+            "OBDMAP.TXT", "CANMAP.TXT", "I2CMAP.TXT", "MBMAP.TXT",
         };
         for (unsigned i = 0; i < sizeof(legacy) / sizeof(legacy[0]); i++) {
             char name11[11];

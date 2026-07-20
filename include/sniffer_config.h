@@ -49,10 +49,6 @@ extern "C" {
 #define SNIFF_UART_RX_BUF       384u
 #endif
 
-#ifndef SNIFF_FRAME_QUEUE
-#define SNIFF_FRAME_QUEUE       32u
-#endif
-
 /* Кольца для плотного потока */
 #ifndef SNIFF_CAN_RING_N
 #define SNIFF_CAN_RING_N        64u

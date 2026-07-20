@@ -26,9 +26,6 @@ bool ui_session_flog_bin(uint8_t type, const uint8_t *meta, uint8_t meta_len,
 void ui_session_mark(const char *note);
 void ui_session_format_stats(char *dst, uint16_t dst_sz);
 
-uint16_t ui_session_hex_bytes(char *dst, uint16_t dst_sz,
-                              const uint8_t *data, uint16_t len, uint16_t max_bytes);
-
 /** Для UI: не чаще раза в period_ms (файл пишется всегда через flog_*). */
 bool ui_session_ui_log_ok(uint32_t period_ms);
 
