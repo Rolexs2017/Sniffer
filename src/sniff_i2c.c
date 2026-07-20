@@ -37,7 +37,7 @@ static uint32_t s_start_cyc;
 static uint16_t s_scl_edges;
 static uint8_t  s_dwt_ok;
 
-#define I2C_RING_N  8u
+#define I2C_RING_N  SNIFF_I2C_RING_N
 typedef struct {
     uint8_t  addr;
     uint8_t  flags;

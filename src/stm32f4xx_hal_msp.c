@@ -22,7 +22,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
         gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
         gpio.Alternate = GPIO_AF7_USART2;
         HAL_GPIO_Init(GPIOA, &gpio);
-        HAL_NVIC_SetPriority(USART2_IRQn, 1, 0);
+        HAL_NVIC_SetPriority(USART2_IRQn, 0, 0);
         HAL_NVIC_EnableIRQ(USART2_IRQn);
     } else if (huart->Instance == USART1) {
         /* RS485: PA9 TX (DI), PA10 RX (RO) — USB остаётся на PA11/PA12 */
@@ -34,7 +34,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
         gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
         gpio.Alternate = GPIO_AF7_USART1;
         HAL_GPIO_Init(GPIOA, &gpio);
-        HAL_NVIC_SetPriority(USART1_IRQn, 1, 0);
+        HAL_NVIC_SetPriority(USART1_IRQn, 0, 0);
         HAL_NVIC_EnableIRQ(USART1_IRQn);
     }
 }

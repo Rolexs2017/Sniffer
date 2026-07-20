@@ -121,8 +121,7 @@ static const btn_t s_set_test   = { 10, 120, 145, 28, "Тест" };
 static const btn_t s_set_idle   = { 165, 120, 145, 28, NULL };
 static const btn_t s_set_scan   = { 10, 152, 145, 28, NULL };
 static const btn_t s_set_usb_ro = { 165, 152, 145, 28, NULL };
-static const btn_t s_set_trig   = { 10, 184, 300, 28, NULL };
-/* s_set_logfmt убран — запись только .SNF */
+/* s_set_trig / s_set_logfmt убраны — анализ на ПК, запись только .SNF */
 static const btn_t s_aux_back   = { 10, 200, 300, 32, "Назад" };
 
 static const btn_t s_sniff_can  = { 10,  40, 145, 36, "CAN" };
@@ -147,8 +146,8 @@ static const btn_t s_run_clear = { 238, 40, 72, 32, "Сбр" };
 
 #define SNIFF_LOG_IDLE_Y0     140u
 #define SNIFF_LOG_IDLE_LINES  3u
-#define SNIFF_LOG_RUN_Y0      76u
-#define SNIFF_LOG_RUN_LINES   6u
+#define SNIFF_LOG_RUN_Y0      140u
+#define SNIFF_LOG_RUN_LINES   3u
 #define SNIFF_LOG_LINE_H      18u
 #define SNIFF_LOG_SCALE       2u
 
@@ -318,7 +317,6 @@ static char s_bl_lbl[24];
 static char s_set_idle_lbl[24];
 static char s_set_scan_lbl[24];
 static char s_set_usb_lbl[24];
-static char s_set_trig_lbl[32];
 static char s_obd_live[40];
 static ui_settings_t s_settings;
 
@@ -741,7 +739,7 @@ static void on_mb_rs485_frame(const uint8_t *data, uint16_t len)
         if (s_screen == UI_SCAN_MB_MAP) {
             show = (info.addr == s_scan_found[s_scan_dev_sel]);
         }
-        if (show) {
+        if (show && ui_session_ui_log_ok(50u)) {
         char line[MB_LOG_COLS];
         char mark = '?';
         const char *tag = "???";
@@ -772,35 +770,16 @@ static void on_mb_rs485_frame(const uint8_t *data, uint16_t len)
     }
 
     {
-        const char *tag = (info.dir == MB_DIR_REQ) ? "TX"
-                        : (info.dir == MB_DIR_RSP) ? "RX" : "BAD";
-        char file_line[192];
-        char data_hex[128];
-        uint16_t dlen = len;
-        uint16_t max_d = (uint16_t)((sizeof(data_hex) - 1u) / 2u);
-        if (dlen > max_d) {
-            dlen = max_d;
-        }
-        data_hex[0] = 0;
-        for (uint16_t i = 0; i < dlen; i++) {
-            snprintf(&data_hex[i * 2u], 3, "%02X", data[i]);
-        }
-
-        snprintf(file_line, sizeof(file_line),
-                 "%s (%03u, %s/%02X, %s, %s)\r\n",
-                 tag,
-                 (unsigned)info.addr,
-                 mb_rtu_fc_name(info.fc),
-                 info.fc,
-                 data_hex,
-                 info.crc_ok ? "OK" : "FAIL");
+        uint8_t meta[4] = {
+            (uint8_t)info.dir,
+            info.addr,
+            info.fc,
+            info.crc_ok ? 1u : 0u
+        };
         cap_filter_t *f = cap_filter();
         bool match = !f->mb_use ||
                      (info.addr == f->mb_addr && (f->mb_fc == 0xFFu || info.fc == f->mb_fc));
-        (void)ui_session_flog_line_ex(file_line, match);
-    }
-    if (cap_should_autostop()) {
-        mb_sniff_stop();
+        (void)ui_session_flog_bin(2u, meta, 4u, data, len, match);
     }
 }
 
@@ -989,7 +968,7 @@ static void on_ua_frame(const uint8_t *data, uint16_t len)
         }
     }
 
-    if (!s_ua_paused) {
+    if (!s_ua_paused && ui_session_ui_log_ok(50u)) {
         char line[UA_LOG_COLS];
         snprintf(line, sizeof(line), "RX n=%u", (unsigned)len);
         if (len >= 1) {
@@ -1003,28 +982,11 @@ static void on_ua_frame(const uint8_t *data, uint16_t len)
         return;
     }
 
-    char file_line[320];
-    char data_hex[256];
-    uint16_t dlen = len;
-    uint16_t max_d = (uint16_t)((sizeof(data_hex) - 1u) / 2u);
-    if (dlen > max_d) {
-        dlen = max_d;
-    }
-    data_hex[0] = 0;
-    for (uint16_t i = 0; i < dlen; i++) {
-        snprintf(&data_hex[i * 2u], 3, "%02X", data[i]);
-    }
-
-    snprintf(file_line, sizeof(file_line),
-             "RX (%s)\r\n", data_hex);
     {
         cap_filter_t *f = cap_filter();
         bool match = !f->uart_use || !f->uart_sub[0] ||
                      data_contains_ascii(data, len, f->uart_sub);
-        (void)ui_session_flog_line_ex(file_line, match);
-    }
-    if (cap_should_autostop()) {
-        ua_sniff_stop();
+        (void)ui_session_flog_bin(1u, NULL, 0u, data, len, match);
     }
 }
 
@@ -1165,32 +1127,34 @@ static void on_i2_frame(uint8_t addr, bool is_read, const uint8_t *data, uint16_
     const char *ack = (flags & FP_I2C_FLAG_NACK) ? "NACK" : "ACK";
 
     if (!s_i2_paused) {
+        bool show = true;
         if (s_screen == UI_SCAN_I2C_MAP && addr != s_scan_found[s_scan_dev_sel]) {
-            /* UI только выбранный адрес; файл фильтруется cap_policy */
-        } else {
-        char line[I2_LOG_COLS];
-        if (s_i2_adr_fmt) {
-            if (scl_khz) {
-                snprintf(line, sizeof(line), "S %c%s %u%c %s n=%u %uk P",
-                         mark, tag, (unsigned)addr, is_read ? 'R' : 'W',
-                         ack, (unsigned)len, (unsigned)scl_khz);
-            } else {
-                snprintf(line, sizeof(line), "S %c%s %u%c %s n=%u P",
-                         mark, tag, (unsigned)addr, is_read ? 'R' : 'W',
-                         ack, (unsigned)len);
-            }
-        } else {
-            if (scl_khz) {
-                snprintf(line, sizeof(line), "S %c%s %02X%c %s n=%u %uk P",
-                         mark, tag, addr, is_read ? 'R' : 'W',
-                         ack, (unsigned)len, (unsigned)scl_khz);
-            } else {
-                snprintf(line, sizeof(line), "S %c%s %02X%c %s n=%u P",
-                         mark, tag, addr, is_read ? 'R' : 'W',
-                         ack, (unsigned)len);
-            }
+            show = false; /* UI только выбранный адрес; файл — cap_policy */
         }
-        i2_log_push(line);
+        if (show && ui_session_ui_log_ok(50u)) {
+            char line[I2_LOG_COLS];
+            if (s_i2_adr_fmt) {
+                if (scl_khz) {
+                    snprintf(line, sizeof(line), "S %c%s %u%c %s n=%u %uk P",
+                             mark, tag, (unsigned)addr, is_read ? 'R' : 'W',
+                             ack, (unsigned)len, (unsigned)scl_khz);
+                } else {
+                    snprintf(line, sizeof(line), "S %c%s %u%c %s n=%u P",
+                             mark, tag, (unsigned)addr, is_read ? 'R' : 'W',
+                             ack, (unsigned)len);
+                }
+            } else {
+                if (scl_khz) {
+                    snprintf(line, sizeof(line), "S %c%s %02X%c %s n=%u %uk P",
+                             mark, tag, addr, is_read ? 'R' : 'W',
+                             ack, (unsigned)len, (unsigned)scl_khz);
+                } else {
+                    snprintf(line, sizeof(line), "S %c%s %02X%c %s n=%u P",
+                             mark, tag, addr, is_read ? 'R' : 'W',
+                             ack, (unsigned)len);
+                }
+            }
+            i2_log_push(line);
         }
     }
 
@@ -1198,34 +1162,11 @@ static void on_i2_frame(uint8_t addr, bool is_read, const uint8_t *data, uint16_
         return;
     }
 
-    char file_line[320];
-    char data_hex[256];
-    char adr_s[12];
-    uint16_t dlen = len;
-    uint16_t max_d = (uint16_t)((sizeof(data_hex) - 1u) / 2u);
-    if (dlen > max_d) {
-        dlen = max_d;
-    }
-    data_hex[0] = 0;
-    for (uint16_t i = 0; i < dlen; i++) {
-        snprintf(&data_hex[i * 2u], 3, "%02X", data ? data[i] : 0);
-    }
-    if (s_i2_adr_fmt) {
-        snprintf(adr_s, sizeof(adr_s), "%03u", (unsigned)addr);
-    } else {
-        snprintf(adr_s, sizeof(adr_s), "0x%02X", addr);
-    }
-
-    snprintf(file_line, sizeof(file_line),
-             "S %s P (adr-%s, %s, %s)\r\n",
-             tag, adr_s, ack, data_hex);
     {
+        uint8_t meta[2] = { addr, flags };
         cap_filter_t *f = cap_filter();
         bool match = !f->i2c_use || addr == f->i2c_addr;
-        (void)ui_session_flog_line_ex(file_line, match);
-    }
-    if (cap_should_autostop()) {
-        i2_sniff_stop();
+        (void)ui_session_flog_bin(3u, meta, 2u, data, len, match);
     }
 }
 
@@ -1398,7 +1339,7 @@ static void on_can_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
 
     s_can_frame_count++;
     cap_note_ui_frame();
-    if (!s_can_paused) {
+    if (!s_can_paused && ui_session_ui_log_ok(50u)) {
         char line[CAN_LOG_COLS];
         if (ext) {
             snprintf(line, sizeof(line), "RX %08lX %c%d",
@@ -1414,28 +1355,19 @@ static void on_can_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
         return;
     }
 
-    char file_line[192];
-    char data_hex[24];
-    uint8_t n = dlc > 8 ? 8 : dlc;
-    data_hex[0] = 0;
-    if (!rtr && n && data) {
-        for (uint8_t i = 0; i < n; i++) {
-            snprintf(&data_hex[i * 2u], 3, "%02X", data[i]);
-        }
-    }
-
-    snprintf(file_line, sizeof(file_line),
-             "RX (id-0x%lX, ext-%u, rtr-%u, datd-%s)\r\n",
-             (unsigned long)id, ext ? 1u : 0u, rtr ? 1u : 0u,
-             rtr ? "" : data_hex);
     {
+        uint8_t meta[6];
+        uint8_t n = dlc > 8 ? 8 : dlc;
+        meta[0] = (uint8_t)(id & 0xFFu);
+        meta[1] = (uint8_t)((id >> 8) & 0xFFu);
+        meta[2] = (uint8_t)((id >> 16) & 0xFFu);
+        meta[3] = (uint8_t)((id >> 24) & 0xFFu);
+        meta[4] = (uint8_t)((ext ? 1u : 0u) | (rtr ? 2u : 0u));
+        meta[5] = n;
         cap_filter_t *f = cap_filter();
         uint32_t mask = f->can_mask ? f->can_mask : 0x1FFFFFFFu;
         bool match = !f->can_use || ((id & mask) == (f->can_id & mask));
-        (void)ui_session_flog_line_ex(file_line, match);
-    }
-    if (cap_should_autostop()) {
-        can_sniff_stop();
+        (void)ui_session_flog_bin(4u, meta, 6u, rtr ? NULL : data, rtr ? 0u : n, match);
     }
 }
 
@@ -1602,8 +1534,8 @@ static void obd_log_clear(void) { sniff_ui_log_clear(&s_sniff_log, &s_obd_frame_
 static void obd_log_push(const char *line) { sniff_ui_log_push(&s_sniff_log, line); }
 static void obd_log_draw(void)
 {
-    uint16_t y0 = s_obd_running ? 112u : SNIFF_LOG_IDLE_Y0;
-    uint8_t n = s_obd_running ? 4u : SNIFF_LOG_IDLE_LINES;
+    uint16_t y0 = SNIFF_LOG_IDLE_Y0;
+    uint8_t n = SNIFF_LOG_IDLE_LINES;
     sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_OBD, y0, n);
 }
 
@@ -1715,9 +1647,6 @@ static void on_obd_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
     }
     (void)ui_session_flog_line_ex(file_line, !cap_filter()->can_use ||
         id == cap_filter()->can_id);
-    if (cap_should_autostop()) {
-        obd_sniff_stop();
-    }
 }
 
 static void obd_sniff_stop(void)
@@ -2221,8 +2150,6 @@ static void map_sniff_toggle(bool i2c)
         map_apply_addr_filter(true);
         i2_log_clear();
         i2_sniff_start();
-        /* settings_apply/session_begin могут включить trigger → ARMED; на карте пишем сразу */
-        cap_disarm();
         redraw_scan_map(true);
         if (s_i2_running) {
             set_status(storage_log_is_open() ? "sniff → I2C" : "sniff live");
@@ -2236,7 +2163,6 @@ static void map_sniff_toggle(bool i2c)
         map_apply_addr_filter(false);
         mb_log_clear();
         mb_sniff_start();
-        cap_disarm();
         redraw_scan_map(false);
         if (s_mb_running) {
             set_status(storage_log_is_open() ? "sniff → MB" : "sniff live");
@@ -2713,12 +2639,6 @@ static void settings_apply(void)
     /* Modbus RTU: пауза T3.5 от baud, не фиксированный Idle из настроек */
     sniff_rs485_set_idle_ms(0);
     usb_msc_set_readonly(s_settings.usb_readonly != 0u);
-    {
-        cap_trigger_cfg_t *tr = cap_trigger_cfg();
-        tr->enabled = s_settings.trig_stop_frames || s_settings.trig_stop_ms;
-        tr->stop_frames = s_settings.trig_stop_frames;
-        tr->stop_ms = s_settings.trig_stop_ms;
-    }
 }
 
 static void update_settings_labels(void)
@@ -2729,8 +2649,6 @@ static void update_settings_labels(void)
              (unsigned)s_settings.mb_scan_from, (unsigned)s_settings.mb_scan_to);
     snprintf(s_set_usb_lbl, sizeof(s_set_usb_lbl), "USB %s",
              s_settings.usb_readonly ? "RO" : "RW");
-    snprintf(s_set_trig_lbl, sizeof(s_set_trig_lbl), "Tr %u/%u",
-             (unsigned)s_settings.trig_stop_frames, (unsigned)s_settings.trig_stop_ms);
 }
 
 static void apply_bl_idx(void)
@@ -2846,7 +2764,6 @@ static void redraw_settings(void)
     draw_mb_setting_btn(&s_set_idle, s_set_idle_lbl, COLOR_BLUE);
     draw_mb_setting_btn(&s_set_scan, s_set_scan_lbl, COLOR_BLUE);
     draw_mb_setting_btn(&s_set_usb_ro, s_set_usb_lbl, COLOR_BLUE);
-    draw_mb_setting_btn(&s_set_trig, s_set_trig_lbl, COLOR_BLUE);
     draw_button(&s_set_back, COLOR_DKGRAY, COLOR_WHITE);
     set_status("настройки сохраняются при выходе");
 }
@@ -2937,24 +2854,6 @@ static void cycle_mb_scan_range(void)
     }
     s_settings.mb_scan_from = 1u;
     s_settings.mb_scan_to = 32u;
-    redraw_settings();
-}
-
-static void cycle_trigger(void)
-{
-    if (!s_settings.trig_stop_frames && !s_settings.trig_stop_ms) {
-        s_settings.trig_stop_frames = 50u;
-    } else if (s_settings.trig_stop_frames == 50u) {
-        s_settings.trig_stop_frames = 200u;
-    } else if (s_settings.trig_stop_frames) {
-        s_settings.trig_stop_frames = 0u;
-        s_settings.trig_stop_ms = 1000u;
-    } else if (s_settings.trig_stop_ms == 1000u) {
-        s_settings.trig_stop_ms = 5000u;
-    } else {
-        s_settings.trig_stop_ms = 0u;
-    }
-    settings_apply();
     redraw_settings();
 }
 
@@ -4297,8 +4196,6 @@ static void handle_touch(uint16_t x, uint16_t y)
             s_settings.usb_readonly = s_settings.usb_readonly ? 0u : 1u;
             settings_apply();
             redraw_settings();
-        } else if (hit(&s_set_trig, x, y)) {
-            cycle_trigger();
         } else if (hit(&s_set_back, x, y)) {
             leave_settings();
         }
@@ -4842,9 +4739,10 @@ void ui_poll(void)
         }
         if (running) {
             bool need_st = (now - s_last_status_ms > 1000u);
-            /* Throttle LCD redraw ~12 Hz — иначе SPI3 душит logQ/CAN */
+            /* Throttle LCD ~4 Hz при записи — иначе SPI3 душит logQ/CAN */
             static uint32_t s_last_log_draw_ms;
-            if (s_sniff_log.dirty && (now - s_last_log_draw_ms) >= 80u) {
+            uint32_t draw_ms = storage_log_is_open() ? 250u : 80u;
+            if (s_sniff_log.dirty && (now - s_last_log_draw_ms) >= draw_ms) {
                 s_last_log_draw_ms = now;
                 draw_fn();
                 need_st = true;

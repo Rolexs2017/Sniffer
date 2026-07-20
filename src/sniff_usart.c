@@ -1,22 +1,30 @@
 /**
  * @file sniff_usart.c
- * @brief USART2 RX-only sniffer (PA3).
+ * @brief USART2 RX-only: IRQ → event-ring, poll → кадры → hook.
  */
 #include "sniff_usart.h"
+#include "sniff_uart_cap.h"
 #include "sniffer_config.h"
 #include "main.h"
-#include <string.h>
 
 extern UART_HandleTypeDef huart2;
 
-static bool     s_enabled = true;
-static uint8_t  s_buf[SNIFF_UART_RX_BUF];
-static uint16_t s_len;
-static uint32_t s_last_ms;
+static bool s_enabled = true;
 static uint32_t s_baud = SNIFF_USART_BAUD;
 static sniff_uart_format_t s_fmt = SNIFF_UART_8N1;
 static sniff_usart_frame_fn s_frame_hook;
-static uint32_t s_idle_ms = 5;
+static sniff_uart_cap_t s_cap;
+
+static void update_idle(void)
+{
+    /* ms → cycles; sniff_uart_idle_ms даёт грубый idle */
+    uint32_t ms = sniff_uart_idle_ms(s_baud);
+    if (ms == 0) {
+        ms = 1u;
+    }
+    sniff_uart_cap_set_idle_cyc(&s_cap,
+        (uint32_t)(((uint64_t)ms * (uint64_t)SystemCoreClock) / 1000u));
+}
 
 void sniff_usart_set_config(uint32_t baud, sniff_uart_format_t fmt)
 {
@@ -28,7 +36,7 @@ void sniff_usart_set_config(uint32_t baud, sniff_uart_format_t fmt)
     }
     s_baud = baud;
     s_fmt = fmt;
-    s_idle_ms = sniff_uart_idle_ms(baud);
+    update_idle();
 
     HAL_UART_Abort_IT(&huart2);
     huart2.Init.BaudRate = baud;
@@ -39,8 +47,8 @@ void sniff_usart_set_config(uint32_t baud, sniff_uart_format_t fmt)
 
 bool sniff_usart_init(uint32_t baud)
 {
+    sniff_uart_cap_init(&s_cap);
     sniff_usart_set_config(baud, s_fmt);
-    s_len = 0;
     s_enabled = true;
     return true;
 }
@@ -53,10 +61,11 @@ void sniff_usart_set_frame_hook(sniff_usart_frame_fn fn)
 void sniff_usart_set_idle_ms(uint16_t ms)
 {
     if (ms == 0) {
-        s_idle_ms = sniff_uart_idle_ms(s_baud);
-    } else {
-        s_idle_ms = ms;
+        update_idle();
+        return;
     }
+    sniff_uart_cap_set_idle_cyc(&s_cap,
+        (uint32_t)(((uint64_t)ms * (uint64_t)SystemCoreClock) / 1000u));
 }
 
 void sniff_usart_enable(bool on)
@@ -69,36 +78,22 @@ void sniff_usart_on_byte(uint8_t b)
     if (!s_enabled) {
         return;
     }
-    if (s_len < SNIFF_UART_RX_BUF) {
-        s_buf[s_len++] = b;
-    }
-    s_last_ms = HAL_GetTick();
+    sniff_uart_cap_on_byte(&s_cap, b);
 }
 
 void sniff_usart_poll(void)
 {
-    if (s_len == 0) {
-        return;
-    }
-    if ((HAL_GetTick() - s_last_ms) < s_idle_ms && s_len < SNIFF_UART_RX_BUF) {
-        return;
-    }
     uint8_t frame[SNIFF_UART_RX_BUF];
     uint16_t len;
-    HAL_NVIC_DisableIRQ(USART2_IRQn);
-    len = s_len;
-    if (len > SNIFF_UART_RX_BUF) {
-        len = SNIFF_UART_RX_BUF;
-    }
-    if (len) {
-        memcpy(frame, s_buf, len);
-    }
-    s_len = 0;
-    HAL_NVIC_EnableIRQ(USART2_IRQn);
-    if (len == 0) {
-        return;
-    }
-    if (s_frame_hook) {
-        s_frame_hook(frame, len);
+    uint8_t n;
+
+    (void)sniff_uart_cap_assemble(&s_cap);
+    for (n = 0; n < 8u; n++) {
+        if (!sniff_uart_cap_pop_frame(&s_cap, frame, &len, sizeof(frame))) {
+            break;
+        }
+        if (s_frame_hook && len) {
+            s_frame_hook(frame, len);
+        }
     }
 }

@@ -13,7 +13,7 @@
 #include <stdio.h>
 
 #define PART_START_LBA  64u
-#define LOG_SYNC_BYTES  8192u
+#define LOG_SYNC_BYTES  16384u
 
 typedef struct {
     uint32_t boot_lba;
@@ -68,7 +68,7 @@ static const char *const s_log_stems[] = {
     "MBMAP",
 };
 
-/* Состояние AES-CTR для открытого .SNF */
+/* Состояние XOR для открытого .SNF */
 static uint8_t     s_snf_active;
 static snf_header_t s_snf_hdr;
 static uint8_t     s_snf_key[SNF_KEY_SIZE];
@@ -1158,8 +1158,8 @@ bool storage_log_write_direct(const void *data, uint16_t len)
         if ((uint32_t)n > room) {
             n = (uint16_t)room;
         }
-        if (n > 256u) {
-            n = 256u;
+        if (n > 512u) {
+            n = 512u;
         }
         if (n == 0u) {
             if (!log_do_rollover()) {
@@ -1169,8 +1169,8 @@ bool storage_log_write_direct(const void *data, uint16_t len)
         }
 
         if (s_snf_active) {
-            uint8_t buf[256];
-            snf_aes_ctr_crypt(s_snf_key, s_snf_hdr.iv, s_snf_plain, p, buf, n);
+            uint8_t buf[512];
+            snf_xor_crypt(s_snf_key, s_snf_hdr.iv, s_snf_plain, p, buf, n);
             if (!write_raw_direct(buf, n)) {
                 return false;
             }
@@ -1444,7 +1444,7 @@ bool storage_log_read_at(const char *name_8_3, uint32_t offset,
         }
     }
     if (snf && done > 0) {
-        snf_aes_ctr_crypt(key, iv, plain_off, out, out, done);
+        snf_xor_crypt(key, iv, plain_off, out, out, done);
     }
     if (got) {
         *got = done;

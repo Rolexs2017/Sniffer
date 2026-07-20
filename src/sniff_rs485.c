@@ -1,71 +1,30 @@
 /**
  * @file sniff_rs485.c
- * @brief RS485 listen-only via USART1 + DE pin held LOW.
+ * @brief RS485 via USART1: IRQ → event-ring, poll → кадры → hook.
  */
 #include "sniff_rs485.h"
+#include "sniff_uart_cap.h"
 #include "sniffer_config.h"
 #include "watchdog.h"
 #include "main.h"
-#include <string.h>
 
 extern UART_HandleTypeDef huart1;
 
-static bool     s_enabled = true;
-static uint8_t  s_buf[SNIFF_UART_RX_BUF];
-static uint16_t s_len;
-static uint32_t s_last_cyc;
-static uint32_t s_idle_cyc = 28000u;
+static bool s_enabled = true;
 static uint32_t s_baud = SNIFF_RS485_BAUD;
 static sniff_uart_format_t s_fmt = SNIFF_UART_8N1;
 static sniff_rs485_frame_fn s_frame_hook;
 static uint8_t s_hw_apply = 1;
-static uint8_t s_dwt_ok;
+static sniff_uart_cap_t s_cap;
 
 static void de_listen(void)
 {
     HAL_GPIO_WritePin(SNIFF_RS485_DE_PORT, SNIFF_RS485_DE_PIN, GPIO_PIN_RESET);
 }
 
-static void dwt_init_once(void)
+static void update_idle(void)
 {
-    if (s_dwt_ok) {
-        return;
-    }
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CYCCNT = 0;
-    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-    s_dwt_ok = 1;
-}
-
-static void update_idle_cycles(void)
-{
-    dwt_init_once();
-    s_idle_cyc = sniff_uart_idle_cycles(s_baud, s_fmt);
-}
-
-static uint32_t cyc_elapsed(uint32_t from)
-{
-    return DWT->CYCCNT - from;
-}
-
-static void emit_frame(void)
-{
-    uint8_t frame[SNIFF_UART_RX_BUF];
-    uint16_t len = s_len;
-    sniff_rs485_frame_fn hook;
-
-    if (len == 0) {
-        return;
-    }
-    if (len > SNIFF_UART_RX_BUF) {
-        len = SNIFF_UART_RX_BUF;
-    }
-    memcpy(frame, s_buf, len);
-    s_len = 0;
-    hook = s_frame_hook;
-    if (hook) {
-        hook(frame, len);
-    }
+    sniff_uart_cap_set_idle_cyc(&s_cap, sniff_uart_idle_cycles(s_baud, s_fmt));
 }
 
 void sniff_rs485_set_hw_apply(bool on)
@@ -83,10 +42,7 @@ void sniff_rs485_flush_rx(void)
 
 void sniff_rs485_clear_buffer(void)
 {
-    HAL_NVIC_DisableIRQ(USART1_IRQn);
-    s_len = 0;
-    s_last_cyc = 0;
-    HAL_NVIC_EnableIRQ(USART1_IRQn);
+    sniff_uart_cap_reset(&s_cap);
 }
 
 void sniff_rs485_bus_reset(void)
@@ -148,7 +104,7 @@ void sniff_rs485_set_config(uint32_t baud, sniff_uart_format_t fmt)
     }
     s_baud = baud;
     s_fmt = fmt;
-    update_idle_cycles();
+    update_idle();
 
     if (!s_hw_apply) {
         return;
@@ -164,9 +120,8 @@ void sniff_rs485_set_config(uint32_t baud, sniff_uart_format_t fmt)
 bool sniff_rs485_init(uint32_t baud)
 {
     de_listen();
-    dwt_init_once();
+    sniff_uart_cap_init(&s_cap);
     sniff_rs485_set_config(baud, s_fmt);
-    s_len = 0;
     s_enabled = true;
     return true;
 }
@@ -178,15 +133,12 @@ void sniff_rs485_set_frame_hook(sniff_rs485_frame_fn fn)
 
 void sniff_rs485_set_idle_ms(uint16_t ms)
 {
-    dwt_init_once();
     if (ms == 0) {
-        update_idle_cycles();
+        update_idle();
         return;
     }
-    s_idle_cyc = ((uint64_t)ms * (uint64_t)SystemCoreClock) / 1000u;
-    if (s_idle_cyc < 2000u) {
-        s_idle_cyc = 2000u;
-    }
+    sniff_uart_cap_set_idle_cyc(&s_cap,
+        (uint32_t)(((uint64_t)ms * (uint64_t)SystemCoreClock) / 1000u));
 }
 
 void sniff_rs485_enable(bool on)
@@ -196,37 +148,26 @@ void sniff_rs485_enable(bool on)
 
 void sniff_rs485_on_byte(uint8_t b)
 {
-    uint32_t now;
-
     if (!s_enabled) {
         return;
     }
-
-    dwt_init_once();
-    now = DWT->CYCCNT;
-
-    /* Пауза ≥ T3.5 — предыдущий кадр закончен (важно на 115200) */
-    if (s_len > 0 && cyc_elapsed(s_last_cyc) >= s_idle_cyc) {
-        emit_frame();
-    }
-
-    if (s_len >= SNIFF_UART_RX_BUF) {
-        /* Переполнение — resync, иначе режем кадр до CRC */
-        s_len = 0;
-    }
-    s_buf[s_len++] = b;
-    s_last_cyc = now;
+    sniff_uart_cap_on_byte(&s_cap, b);
 }
 
 void sniff_rs485_poll(void)
 {
-    if (s_len == 0) {
-        return;
-    }
-    dwt_init_once();
-    if (cyc_elapsed(s_last_cyc) >= s_idle_cyc) {
-        HAL_NVIC_DisableIRQ(USART1_IRQn);
-        emit_frame();
-        HAL_NVIC_EnableIRQ(USART1_IRQn);
+    uint8_t frame[SNIFF_UART_RX_BUF];
+    uint16_t len;
+    uint8_t n;
+
+    (void)sniff_uart_cap_assemble(&s_cap);
+    /* Не больше 8 кадров за poll — не блокировать CAN/logQ */
+    for (n = 0; n < 8u; n++) {
+        if (!sniff_uart_cap_pop_frame(&s_cap, frame, &len, sizeof(frame))) {
+            break;
+        }
+        if (s_frame_hook && len) {
+            s_frame_hook(frame, len);
+        }
     }
 }

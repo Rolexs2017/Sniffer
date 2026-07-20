@@ -20,8 +20,6 @@ typedef struct {
     uint8_t       mb_scan_from; /* 1…247 */
     uint8_t       mb_scan_to;
     uint8_t       usb_readonly;
-    uint8_t       trig_stop_frames; /* 0=off, else N after trigger */
-    uint16_t      trig_stop_ms;     /* 0=off */
 } ui_settings_t;
 
 void ui_settings_defaults(ui_settings_t *s);

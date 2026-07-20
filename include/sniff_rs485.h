@@ -31,6 +31,8 @@ typedef void (*sniff_rs485_frame_fn)(const uint8_t *data, uint16_t len);
 void sniff_rs485_set_frame_hook(sniff_rs485_frame_fn fn);
 void sniff_rs485_set_idle_ms(uint16_t ms);
 
+void sniff_rs485_turnaround_delay(void);
+
 #ifdef __cplusplus
 }
 #endif

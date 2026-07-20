@@ -54,7 +54,7 @@ static uint32_t s_next_recover_ms;
 static uint8_t s_fail_streak;
 static sniff_can_opmode_t s_opmode = SNIFF_CAN_MODE_LISTEN;
 
-#define CAN_RING_N  16u
+#define CAN_RING_N  SNIFF_CAN_RING_N
 typedef struct {
     uint32_t id;
     uint8_t  dlc;

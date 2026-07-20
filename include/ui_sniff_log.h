@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define UI_SNIFF_LOG_LINES  10u
+#define UI_SNIFF_LOG_LINES  3u
 #define UI_SNIFF_LOG_COLS   32u
 
 typedef struct {

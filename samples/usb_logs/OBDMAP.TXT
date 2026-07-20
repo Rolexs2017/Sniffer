@@ -1,0 +1,9 @@
+# SESSION OBD/UDS 500k scan
+# SCAN OBD mode=01
+TX (id-0x7DF, svc-01, pid-0C)
+RX (id-0x7E8, PID 0C RPM=750)
+# SCAN OBD mode=03
+RX DTC mode=03 P0301
+# SCAN OBD mode=09
+RX VIN=WVWZZZ1JZXW000001
+# SCAN OBD done

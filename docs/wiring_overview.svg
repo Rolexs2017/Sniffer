@@ -1,54 +1,106 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620">
-  <rect width="1100" height="620" fill="#f7f7f4"/>
-  <text x="550" y="36" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#1a1a1a">Sniffer F411  wiring (USART1 RS485 + USB)</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820">
+  <rect width="1280" height="820" fill="#f7f7f4"/>
+  <text x="640" y="34" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" fill="#1a1a1a">Sniffer F411 ? wiring overview</text>
 
-  <rect x="40" y="70" width="280" height="500" rx="8" fill="#e8eef5" stroke="#2c4a6e" stroke-width="2"/>
-  <text x="180" y="100" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#2c4a6e">BlackPill F411</text>
-  <text x="56" y="140" font-family="Consolas, monospace" font-size="14" fill="#222">
-    <tspan x="56" dy="0">PA9  USART1 TX í DI</tspan>
-    <tspan x="56" dy="22">PA10 USART1 RX ê RO</tspan>
-    <tspan x="56" dy="22">PB2  DE/RE</tspan>
-    <tspan x="56" dy="22">PB12 VCC_EN</tspan>
-    <tspan x="56" dy="36">PA11 USB D</tspan>
-    <tspan x="56" dy="22">PA12 USB D+</tspan>
-    <tspan x="56" dy="36">PA5/6/7 SPI1</tspan>
-    <tspan x="56" dy="22">PB0 CS / PB1 INT</tspan>
-    <tspan x="56" dy="36">PA3  UART sniff RX</tspan>
-    <tspan x="56" dy="22">PB6/7 I2C</tspan>
-    <tspan x="56" dy="36">PB15 GEN (TIM1_CH3N)</tspan>
-    <tspan x="56" dy="22">PA2  Scope ADC</tspan>
+  <!-- MCU -->
+  <rect x="30" y="55" width="300" height="720" rx="8" fill="#e8eef5" stroke="#2c4a6e" stroke-width="2"/>
+  <text x="180" y="85" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#2c4a6e">BlackPill F411</text>
+  <text x="46" y="120" font-family="Consolas, monospace" font-size="13" fill="#222">
+    <tspan x="46" dy="0" fill="#8a6d1d" font-weight="700">RS485</tspan>
+    <tspan x="46" dy="18">PA9  TX ? DI</tspan>
+    <tspan x="46" dy="18">PA10 RX ? RO</tspan>
+    <tspan x="46" dy="18">PB2  DE/RE</tspan>
+    <tspan x="46" dy="18">PB12 VCC_EN</tspan>
+    <tspan x="46" dy="26" fill="#2d6b2d" font-weight="700">USB</tspan>
+    <tspan x="46" dy="18">PA11 D? / PA12 D+</tspan>
+    <tspan x="46" dy="26" fill="#5a3d7a" font-weight="700">CAN (SPI1)</tspan>
+    <tspan x="46" dy="18">PA5 SCK  PA6 MISO</tspan>
+    <tspan x="46" dy="18">PA7 MOSI  PB0 CS  PB1 INT</tspan>
+    <tspan x="46" dy="26" fill="#0d6e6e" font-weight="700">TFT + Touch (SPI3)</tspan>
+    <tspan x="46" dy="18">PB3 SCK   PB5 MOSI</tspan>
+    <tspan x="46" dy="18">PB4 MISO (T_DO!)</tspan>
+    <tspan x="46" dy="18">PB8 CS    PB9 DC</tspan>
+    <tspan x="46" dy="18">PB10 RST  PA8 BL</tspan>
+    <tspan x="46" dy="18">PA15 T_CS  PA1 T_IRQ</tspan>
+    <tspan x="46" dy="26" fill="#1d4f8a" font-weight="700">Scope / Gen</tspan>
+    <tspan x="46" dy="18">PA2  ADC (scope)</tspan>
+    <tspan x="46" dy="18">PB15 GEN (CH3N)</tspan>
+    <tspan x="46" dy="26" fill="#555" font-weight="700">Other</tspan>
+    <tspan x="46" dy="18">PA3 UART RX</tspan>
+    <tspan x="46" dy="18">PB6/7 I2C</tspan>
+    <tspan x="46" dy="18">PA0 KEY  PC13 LED</tspan>
   </text>
 
-  <rect x="480" y="80" width="280" height="150" rx="8" fill="#fff8e8" stroke="#8a6d1d" stroke-width="2"/>
-  <text x="620" y="108" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#8a6d1d">RS485 MAX3485</text>
-  <text x="500" y="140" font-family="Consolas, monospace" font-size="13" fill="#333">
-    <tspan x="500" dy="0">DI ê PA9</tspan>
-    <tspan x="500" dy="20">RO í PA10</tspan>
-    <tspan x="500" dy="20">RSE ê PB2</tspan>
-    <tspan x="500" dy="20">A / B  bus</tspan>
+  <!-- RS485 -->
+  <rect x="420" y="55" width="260" height="130" rx="8" fill="#fff8e8" stroke="#8a6d1d" stroke-width="2"/>
+  <text x="550" y="82" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#8a6d1d">RS485 MAX3485</text>
+  <text x="440" y="110" font-family="Consolas, monospace" font-size="12" fill="#333">
+    <tspan x="440" dy="0">DI?PA9  RO?PA10</tspan>
+    <tspan x="440" dy="18">RSE?PB2  A/B bus</tspan>
   </text>
 
-  <rect x="480" y="260" width="280" height="100" rx="8" fill="#eaf7ea" stroke="#2d6b2d" stroke-width="2"/>
-  <text x="620" y="290" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#2d6b2d">USB (PC)</text>
-  <text x="500" y="325" font-family="Consolas, monospace" font-size="13" fill="#333">PA11/PA12 = D/D+</text>
+  <!-- USB -->
+  <rect x="420" y="205" width="260" height="80" rx="8" fill="#eaf7ea" stroke="#2d6b2d" stroke-width="2"/>
+  <text x="550" y="235" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#2d6b2d">USB (PC)</text>
+  <text x="440" y="260" font-family="Consolas, monospace" font-size="12" fill="#333">PA11/PA12 = D?/D+</text>
 
-  <rect x="480" y="400" width="280" height="120" rx="8" fill="#f3eaf7" stroke="#5a3d7a" stroke-width="2"/>
-  <text x="620" y="430" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#5a3d7a">MCP2515 CAN</text>
-  <text x="500" y="460" font-family="Consolas, monospace" font-size="13" fill="#333">SPI1 + PB0/PB1</text>
-  <text x="500" y="485" font-family="Consolas, monospace" font-size="13" fill="#333">CANH / CANL</text>
+  <!-- CAN -->
+  <rect x="420" y="305" width="260" height="90" rx="8" fill="#f3eaf7" stroke="#5a3d7a" stroke-width="2"/>
+  <text x="550" y="335" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#5a3d7a">MCP2515 CAN</text>
+  <text x="440" y="365" font-family="Consolas, monospace" font-size="12" fill="#333">SPI1 + PB0/PB1 ? CANH/L</text>
 
-  <rect x="820" y="160" width="240" height="110" rx="8" fill="#eef6ff" stroke="#1d4f8a" stroke-width="2"/>
-  <text x="940" y="195" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#1d4f8a">Scope / Gen</text>
-  <text x="840" y="230" font-family="Consolas, monospace" font-size="13" fill="#333">PB15 ‚ (opt) PA2</text>
+  <!-- TFT + Touch ? main new block -->
+  <rect x="420" y="415" width="400" height="220" rx="8" fill="#e6f7f5" stroke="#0d6e6e" stroke-width="2"/>
+  <text x="620" y="445" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#0d6e6e">2.8? ILI9341 + XPT2046</text>
+  <text x="440" y="478" font-family="Consolas, monospace" font-size="12" fill="#222">
+    <tspan x="440" dy="0">PB3  SCK  ?? SCK / T_CLK</tspan>
+    <tspan x="440" dy="18">PB5  MOSI ?? MOSI / T_DIN</tspan>
+    <tspan x="440" dy="18">PB4  MISO ?? MISO / T_DO  (???????????)</tspan>
+    <tspan x="440" dy="18">PB8  CS   ?? LCD CS</tspan>
+    <tspan x="440" dy="18">PB9  DC   ?? DC/RS</tspan>
+    <tspan x="440" dy="18">PB10 RST  ?? RESET</tspan>
+    <tspan x="440" dy="18">PA8  BL   ?? LED (?????????)</tspan>
+    <tspan x="440" dy="18">PA15 T_CS ?? Touch CS</tspan>
+    <tspan x="440" dy="18">PA1  T_IRQ?? Touch IRQ</tspan>
+    <tspan x="440" dy="18">3V3 / GND</tspan>
+  </text>
 
-  <path d="M320 145 H480" stroke="#8a6d1d" stroke-width="2.5" fill="none"/>
-  <path d="M320 167 H480" stroke="#8a6d1d" stroke-width="2.5" fill="none"/>
-  <path d="M320 189 H480" stroke="#8a6d1d" stroke-width="2.5" fill="none"/>
-  <path d="M320 280 H480" stroke="#2d6b2d" stroke-width="2.5" fill="none"/>
-  <path d="M320 302 H480" stroke="#2d6b2d" stroke-width="2.5" fill="none"/>
-  <path d="M320 430 H480" stroke="#5a3d7a" stroke-width="2.5" fill="none"/>
-  <path d="M320 520 H820" stroke="#1d4f8a" stroke-width="2" stroke-dasharray="6 4" fill="none"/>
+  <!-- Scope -->
+  <rect x="420" y="655" width="200" height="100" rx="8" fill="#eef6ff" stroke="#1d4f8a" stroke-width="2"/>
+  <text x="520" y="685" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#1d4f8a">???????????</text>
+  <text x="440" y="715" font-family="Consolas, monospace" font-size="12" fill="#333">???? PA2</text>
+  <text x="440" y="735" font-family="Consolas, monospace" font-size="11" fill="#555">0?3.3 V ADC</text>
 
-  <text x="550" y="600" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="13" fill="#444">DI/RO =0 PA9/PA10  =5 =0 PA11/PA12. USB A2>1>45= >B RS485.</text>
+  <!-- Gen -->
+  <rect x="640" y="655" width="180" height="100" rx="8" fill="#fff0f0" stroke="#8a2d2d" stroke-width="2"/>
+  <text x="730" y="685" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="700" fill="#8a2d2d">?????????</text>
+  <text x="660" y="715" font-family="Consolas, monospace" font-size="12" fill="#333">????? PB15</text>
+  <text x="660" y="735" font-family="Consolas, monospace" font-size="11" fill="#555">???? ? PA2</text>
+
+  <!-- Other sniff -->
+  <rect x="860" y="55" width="380" height="150" rx="8" fill="#f5f5f5" stroke="#666" stroke-width="2"/>
+  <text x="1050" y="85" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#444">UART / I2C sniff</text>
+  <text x="880" y="120" font-family="Consolas, monospace" font-size="12" fill="#333">
+    <tspan x="880" dy="0">PA3  = UART RX (???????)</tspan>
+    <tspan x="880" dy="20">PB6  = I2C SCL</tspan>
+    <tspan x="880" dy="20">PB7  = I2C SDA</tspan>
+    <tspan x="880" dy="20">+ 3V3, GND ? ??????????</tspan>
+  </text>
+
+  <!-- W25Q note -->
+  <rect x="860" y="230" width="380" height="90" rx="8" fill="#faf6e8" stroke="#8a7a3d" stroke-width="2"/>
+  <text x="1050" y="260" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700" fill="#8a7a3d">W25Q128 (onboard)</text>
+  <text x="880" y="290" font-family="Consolas, monospace" font-size="12" fill="#333">SPI1 PA4 CS, PA5?7 ? ??? ?? ?????</text>
+
+  <!-- wires -->
+  <path d="M330 130 H420" stroke="#8a6d1d" stroke-width="2.5" fill="none"/>
+  <path d="M330 220 H420" stroke="#2d6b2d" stroke-width="2.5" fill="none"/>
+  <path d="M330 340 H420" stroke="#5a3d7a" stroke-width="2.5" fill="none"/>
+  <path d="M330 500 H420" stroke="#0d6e6e" stroke-width="3" fill="none"/>
+  <path d="M330 700 H420" stroke="#1d4f8a" stroke-width="2.5" fill="none"/>
+  <path d="M620 705 H640" stroke="#8a2d2d" stroke-width="2" stroke-dasharray="5 4" fill="none"/>
+  <path d="M330 160 H860" stroke="#666" stroke-width="1.5" stroke-dasharray="4 3" fill="none"/>
+
+  <text x="640" y="800" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#444">TFT: ??? T_DO?PB4 ??? ?? ????????. RS485 DI/RO ?????? PA9/PA10 (?? USB).</text>
 </svg>

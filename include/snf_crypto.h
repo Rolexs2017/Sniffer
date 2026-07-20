@@ -1,6 +1,8 @@
 /**
  * @file snf_crypto.h
- * @brief Формат .SNF (AES-128-CTR) + KDF по UID MCU.
+ * @brief Формат .SNF (XOR-обфускация) + ключ по UID MCU.
+ *
+ * Не криптозащита: только чтобы сырой файл на USB не читался как текст.
  */
 #ifndef SNF_CRYPTO_H
 #define SNF_CRYPTO_H
@@ -44,19 +46,19 @@ void snf_header_init(snf_header_t *h, uint8_t kind, const uint8_t iv[SNF_IV_SIZE
 bool snf_header_parse(const uint8_t *raw64, snf_header_t *out);
 void snf_header_pack(const snf_header_t *h, uint8_t out[SNF_HEADER_SIZE]);
 
-void snf_aes_ctr_crypt(const uint8_t key[SNF_KEY_SIZE],
-                       const uint8_t iv[SNF_IV_SIZE],
-                       uint32_t offset,
-                       const uint8_t *in, uint8_t *out, uint32_t len);
+/** XOR keystream: key/iv + позиция байта. Симметрично (encrypt == decrypt). */
+void snf_xor_crypt(const uint8_t key[SNF_KEY_SIZE],
+                   const uint8_t iv[SNF_IV_SIZE],
+                   uint32_t offset,
+                   const uint8_t *in, uint8_t *out, uint32_t len);
 
 bool snf_name_is_snf(const char *name_8_3);
 void snf_build_name(char out[13], const char *stem, bool plain_txt);
 
-/** Расшифровать весь .SNF из памяти → malloc не используем, out_sz >= plain_len */
 bool snf_decrypt_blob(const uint8_t *file, uint32_t file_sz,
                       uint8_t *plain_out, uint32_t plain_cap, uint32_t *plain_len_out);
 
-/** Короткий AES-CTR round-trip (для self-test). */
+/** Короткий XOR round-trip (для self-test). */
 bool snf_selftest(void);
 
 #ifdef __cplusplus

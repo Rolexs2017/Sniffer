@@ -44,12 +44,21 @@ extern "C" {
 #define SNIFF_I2C_MAX_BYTES     64u
 #endif
 
+/* Кадр UART/RS485 (сборка); byte-ring отдельно в sniff_uart_cap */
 #ifndef SNIFF_UART_RX_BUF
-#define SNIFF_UART_RX_BUF       280u
+#define SNIFF_UART_RX_BUF       384u
 #endif
 
 #ifndef SNIFF_FRAME_QUEUE
 #define SNIFF_FRAME_QUEUE       32u
+#endif
+
+/* Кольца для плотного потока */
+#ifndef SNIFF_CAN_RING_N
+#define SNIFF_CAN_RING_N        64u
+#endif
+#ifndef SNIFF_I2C_RING_N
+#define SNIFF_I2C_RING_N        24u
 #endif
 
 #define SNIFF_I2C_BUSY_TIMEOUT_MS       100u
@@ -130,7 +139,7 @@ extern "C" {
 #define TOUCH_INVERT_X          1
 #define TOUCH_INVERT_Y          1
 
-/* ---- .SNF crypto (AES-128-CTR KDF secret) ----
+/* ---- .SNF XOR obfuscation secret ----
  * Можно переопределить -D SNF_CRYPTO_SECRET_BYTES=... в build_flags.
  * Должен совпадать с pc/log_viewer/log_viewer/snf.py.
  */
