@@ -39,7 +39,7 @@ from .widgets.filter_bar import FilterBar
 from .widgets.detail_panel import DetailPanel
 from .widgets.selectable_delegate import SelectableCellDelegate
 from .file_browser import list_sniffer_logs, find_sniffer_volumes, format_size
-from .can_stats import build_can_stats
+from .can_stats import build_protocol_stats
 from .id_filter import record_can_id
 from .widgets.can_stats_dialog import CanStatsDialog
 
@@ -242,7 +242,7 @@ class MainWindow(QMainWindow):
         nav_menu.addAction(self.act_pair)
 
         analysis = self.menuBar().addMenu("Анализ")
-        self.act_can_stats = QAction("Статистика CAN…", self)
+        self.act_can_stats = QAction("Статистика…", self)
         self.act_can_stats.setShortcut(QKeySequence("Ctrl+I"))
         self.act_can_stats.triggered.connect(self.show_can_stats)
         analysis.addAction(self.act_can_stats)
@@ -299,8 +299,8 @@ class MainWindow(QMainWindow):
         self.act_pair_tb.triggered.connect(self.goto_pair)
         tb.addAction(self.act_pair_tb)
 
-        self.act_can_stats_tb = QAction("CAN ID", self)
-        self.act_can_stats_tb.setToolTip("Статистика идентификаторов (Ctrl+I)")
+        self.act_can_stats_tb = QAction("Стат.", self)
+        self.act_can_stats_tb.setToolTip("Статистика по ключам протокола (Ctrl+I)")
         self.act_can_stats_tb.triggered.connect(self.show_can_stats)
         tb.addAction(self.act_can_stats_tb)
 
@@ -428,28 +428,32 @@ class MainWindow(QMainWindow):
         self._rebuild_recent_dbc_menu()
 
     def show_can_stats(self) -> None:
-        if not self._result or self._result.protocol not in _CAN_LIKE:
-            QMessageBox.information(
-                self,
-                "Статистика CAN",
-                "Откройте лог CAN, CANMAP или OBD.",
-            )
+        if not self._result:
+            QMessageBox.information(self, "Статистика", "Сначала откройте файл лога.")
             return
         names: dict[int, str] = {}
-        if self._dbc:
+        if self._dbc and self._result.protocol in _CAN_LIKE:
             for fid, msg in self._dbc.messages.items():
                 names[fid & 0x1FFFFFFF] = msg.name
-        stats = build_can_stats(self._result, dbc_names=names)
+        stats = build_protocol_stats(self._result, dbc_names=names)
         if stats is None or not stats.rows:
-            QMessageBox.information(self, "Статистика CAN", "В логе нет кадров с ID.")
+            QMessageBox.information(
+                self,
+                "Статистика",
+                "Недостаточно кадров для статистики.",
+            )
             return
         dlg = CanStatsDialog(stats, self)
-        dlg.filterIdRequested.connect(self._apply_id_filter_text)
+        dlg.filterRequested.connect(self._apply_stat_filter)
         dlg.exec()
 
-    def _apply_id_filter_text(self, text: str) -> None:
-        self.filter_bar.set_id_text(text)
-        self.statusBar().showMessage(f"Фильтр ID: {text}")
+    def _apply_stat_filter(self, text: str, target: str) -> None:
+        if target == "search":
+            self.filter_bar.set_search_text(text)
+            self.statusBar().showMessage(f"Поиск: {text}")
+        else:
+            self.filter_bar.set_id_text(text)
+            self.statusBar().showMessage(f"Фильтр: {text}")
 
     def goto_pair(self) -> None:
         row = self._current_source_row()
@@ -670,13 +674,12 @@ class MainWindow(QMainWindow):
 
     def _apply_protocol_chrome(self, protocol: Protocol) -> None:
         is_map = protocol in _MAP_PROTOCOLS
-        can_like = protocol in _CAN_LIKE
         self.filter_bar.set_protocol_chrome(protocol)
         self.nav_label.setText("Маркер / MAP:" if is_map else "Сессия / метка:")
         self.act_pair.setVisible(not is_map)
         self.act_pair_tb.setVisible(not is_map)
-        self.act_can_stats.setEnabled(can_like)
-        self.act_can_stats_tb.setEnabled(can_like)
+        self.act_can_stats.setEnabled(True)
+        self.act_can_stats_tb.setEnabled(True)
         label = "⟵ маркер" if is_map else "⟵ сессия"
         label_n = "маркер ⟶" if is_map else "сессия ⟶"
         self.act_prev_sess.setText(label)

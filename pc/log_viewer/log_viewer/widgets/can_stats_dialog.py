@@ -1,4 +1,4 @@
-"""Диалог статистики CAN ID + heatmap частоты."""
+"""Диалог статистики протокола + heatmap частоты."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
@@ -8,73 +8,75 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QPushButton, QHeaderView, QAbstractItemView,
 )
 
-from ..can_stats import CanStats
+from ..can_stats import ProtocolStats, StatRow
 
 
 def _heat(share: float) -> QColor:
-    """От светло-серого к насыщенному teal по доле."""
     t = max(0.0, min(1.0, share ** 0.5))
-    r = int(230 - 140 * t)
-    g = int(235 - 40 * t)
-    b = int(240 - 20 * t)
-    # акцент: чем чаще — тем зеленее
-    g = int(200 + 40 * t)
     r = int(210 - 120 * t)
+    g = int(200 + 40 * t)
     b = int(210 - 80 * t)
     return QColor(r, g, b)
 
 
 class CanStatsDialog(QDialog):
-    filterIdRequested = Signal(str)
+    """Имя сохранено для совместимости; работает для любого ProtocolStats."""
 
-    def __init__(self, stats: CanStats, parent=None):
+    filterIdRequested = Signal(str)  # legacy: только текст → ID-фильтр
+    filterRequested = Signal(str, str)  # text, target (id|search)
+
+    def __init__(self, stats: ProtocolStats, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Статистика CAN")
-        self.resize(640, 480)
+        self.setWindowTitle(f"Статистика — {stats.protocol.value}")
+        self.resize(680, 500)
         self._stats = stats
 
         layout = QVBoxLayout(self)
-        proto = stats.protocol.value
-        layout.addWidget(QLabel(
-            f"<b>{proto}</b> — уникальных ID: <b>{stats.unique}</b>, "
-            f"сумма счётчиков: <b>{stats.total_hits}</b>"
-            + (" (поле n для CANMAP)" if proto == "CANMAP" else "")
-        ))
+        head = (
+            f"<b>{stats.protocol.value}</b> — "
+            f"уникальных ({stats.key_title}): <b>{stats.unique}</b>, "
+            f"сумма: <b>{stats.total_hits}</b>"
+        )
+        if stats.note:
+            head += f"<br><span style='color:#666'>{stats.note}</span>"
+        if stats.summary:
+            head += f"<br>{stats.summary}"
+        layout.addWidget(QLabel(head))
 
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(
-            ["ID", "n", "%", "Heat", "EXT", "DBC / данные"]
+            [stats.key_title, "n", "%", "Heat", "Детали"]
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self._apply_selected)
         layout.addWidget(self.table, stretch=1)
 
         max_share = max((r.share for r in stats.rows), default=1.0) or 1.0
         self.table.setRowCount(len(stats.rows))
         for i, row in enumerate(stats.rows):
-            id_item = QTableWidgetItem(f"0x{row.can_id:X}")
-            id_item.setData(Qt.UserRole, row.can_id)
+            key_item = QTableWidgetItem(row.key)
+            key_item.setData(Qt.UserRole, row)
             n_item = QTableWidgetItem(str(row.count))
             n_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             pct_item = QTableWidgetItem(f"{100.0 * row.share:.1f}")
             pct_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            heat = QTableWidgetItem("█" * max(1, int(round(20 * row.share / max_share))))
+            heat = QTableWidgetItem(
+                "█" * max(1, int(round(20 * row.share / max_share)))
+            )
             heat.setForeground(QBrush(QColor(20, 90, 60)))
             heat.setBackground(QBrush(_heat(row.share / max_share)))
-            ext_item = QTableWidgetItem(row.ext)
-            note = row.dbc_name or row.sample_hex
-            note_item = QTableWidgetItem(note)
-            for col, item in enumerate((id_item, n_item, pct_item, heat, ext_item, note_item)):
+            detail_item = QTableWidgetItem(row.detail)
+            for col, item in enumerate((key_item, n_item, pct_item, heat, detail_item)):
                 self.table.setItem(i, col, item)
 
         self.table.resizeColumnsToContents()
 
         buttons = QHBoxLayout()
-        btn_filter = QPushButton("Фильтр по выбранному ID")
+        btn_filter = QPushButton("Фильтр по выбранному")
         btn_filter.clicked.connect(self._apply_selected)
         btn_top = QPushButton("Топ‑10 в фильтр")
         btn_top.clicked.connect(self._apply_top10)
@@ -86,32 +88,35 @@ class CanStatsDialog(QDialog):
         buttons.addWidget(btn_close)
         layout.addLayout(buttons)
 
-    def _selected_id_hex(self) -> str | None:
+    def _selected_row(self) -> StatRow | None:
         rows = self.table.selectionModel().selectedRows()
-        if not rows:
-            cur = self.table.currentRow()
-            if cur < 0:
-                return None
-            item = self.table.item(cur, 0)
-        else:
-            item = self.table.item(rows[0].row(), 0)
+        idx = rows[0].row() if rows else self.table.currentRow()
+        if idx < 0:
+            return None
+        item = self.table.item(idx, 0)
         if not item:
             return None
-        cid = item.data(Qt.UserRole)
-        if isinstance(cid, int):
-            return f"0x{cid:X}"
-        return item.text()
+        data = item.data(Qt.UserRole)
+        return data if isinstance(data, StatRow) else None
+
+    def _emit_filter(self, text: str, target: str) -> None:
+        self.filterRequested.emit(text, target)
+        if target == "id":
+            self.filterIdRequested.emit(text)
+        self.accept()
 
     def _apply_selected(self) -> None:
-        hx = self._selected_id_hex()
-        if hx:
-            self.filterIdRequested.emit(hx)
-            self.accept()
+        row = self._selected_row()
+        if row:
+            self._emit_filter(row.filter_text, row.filter_target)
 
     def _apply_top10(self) -> None:
         top = self._stats.rows[:10]
         if not top:
             return
-        text = ",".join(f"0x{r.can_id:X}" for r in top)
-        self.filterIdRequested.emit(text)
-        self.accept()
+        target = top[0].filter_target
+        if target == "search":
+            text = top[0].filter_text
+        else:
+            text = ",".join(r.filter_text for r in top)
+        self._emit_filter(text, target)
