@@ -14,7 +14,8 @@
 - Кириллица на экране (UTF-8, шрифт 5×7)
 - Тач (bit-bang SPI) + кнопка **KEY** на плате
 
-**Важно:** пины **PA11/PA12** — и RS485 (USART6), и USB Device. В режиме USB-накопителя RS485 отключается; после «Назад» восстанавливается.
+**Важно:** RS485 на **USART1 PA9/PA10**, USB на **PA11/PA12** — пины не пересекаются.  
+Старые провода DI/RO с PA11/PA12 нужно **отпаять**. Схема: [`docs/wiring_overview.svg`](docs/wiring_overview.svg).
 
 ## Плата
 
@@ -37,8 +38,8 @@ flowchart TB
 
   BP -->|"SPI3 + GPIO"| LCD["2.8″ ILI9341 + XPT2046"]
   BP -->|"SPI1 PA5–7 + PB0/PB1"| CAN["Waveshare MCP2515 CAN"]
-  BP -->|"USART6 PA11/12 + PB2"| RS["Waveshare RS485 MAX3485"]
-  BP -->|"USB PA11/12"| USB["USB MSC (взаимоискл. с RS485)"]
+  BP -->|"USART1 PA9/10 + PB2"| RS["Waveshare RS485 MAX3485"]
+  BP -->|"USB PA11/12"| USB["USB MSC"]
 
   RS --- BUS485["шина A / B"]
   CAN --- BUSCAN["шина CANH / CANL"]
@@ -91,9 +92,10 @@ PA1  ─────────────────────────
 |-----------|-----------------|------------|
 | **3V3** | VCC | питание 3.3 V (не 5 V) |
 | **GND** | GND | общий земля |
-| **PA11** | DI | USART6 TX → Driver Input |
-| **PA12** | RO | USART6 RX ← Receiver Output |
+| **PA9** | DI | USART1 TX → Driver Input |
+| **PA10** | RO | USART1 RX ← Receiver Output |
 | **PB2** | **RSE** | LOW = приём, HIGH = передача |
+| **PB12** | (ключ VCC) | опционально: питание модуля |
 | — | A | RS-485 линия A (неинвертирующая) |
 | — | B | RS-485 линия B (инвертирующая) |
 
@@ -104,17 +106,21 @@ BlackPill F411              Waveshare RS485 (MAX3485)
 ─────────────               ─────────────────────────
 3V3  ────────────────────── VCC
 GND  ────────────────────── GND
-PA11 (USART6 TX) ────────── DI
-PA12 (USART6 RX) ────────── RO
+PA9  (USART1 TX) ────────── DI
+PA10 (USART1 RX) ────────── RO
 PB2  ────────────────────── RSE   (или DE+/RE tied)
 
                             A ──── шина RS-485 A
                             B ──── шина RS-485 B
+
+USB разъём платы ── PA11/PA12 (D−/D+) — НЕ соединять с RS485
 ```
 
-> **Важно:** PA11/PA12 = USB D−/D+. Не используй разъём USB платы и RS485 одновременно. В UI «USB-накопитель» RS485 отключается в софте.
+> **Важно:** отпаяй старые DI/RO от PA11/PA12. Иначе USB снова будет конфликтовать с модулем.
 
 Для длинной линии на концах шины — терминатор **120 Ω** между A и B (если его нет на модуле).
+
+Схема: [`docs/wiring_overview.png`](docs/wiring_overview.png), подробно [`docs/hardware.md`](docs/hardware.md).
 
 ---
 
@@ -166,13 +172,16 @@ PB1  ────────────────────── INT
 | **PA4** | W25Q CS (onboard) |
 | **PA5 / PA6 / PA7** | SPI1 SCK / MISO / MOSI (W25Q + MCP2515) |
 | **PA8** | TFT подсветка (BL) |
-| **PA11 / PA12** | USART6 TX / RX — RS485 **или** USB D−/D+ |
+| **PA9 / PA10** | USART1 TX / RX — RS485 DI / RO |
+| **PA11 / PA12** | USB D− / D+ |
 | **PA15** | Touch CS (T_CS) |
 | **PB0 / PB1** | MCP2515 CS / INT |
 | **PB2** | RS485 RSE / DE+/RE (LOW = listen) |
 | **PB3 / PB4 / PB5** | SPI3 SCK / MISO / MOSI (TFT + touch) |
 | **PB6 / PB7** | I2C SCL / SDA (сниффер + сканер) |
 | **PB8 / PB9 / PB10** | TFT CS / DC / RST |
+| **PB12** | RS485 VCC enable |
+| **PB15** | генератор (TIM1_CH3N) |
 | **PC13** | LED (active low) |
 
 ### Дополнительно (без внешних модулей)

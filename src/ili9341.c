@@ -81,7 +81,8 @@ static void backlight_pwm_init(void)
     (void)HAL_TIM_PWM_ConfigChannel(&s_htim1, &oc, TIM_CHANNEL_1);
     (void)HAL_TIM_PWM_Start(&s_htim1, TIM_CHANNEL_1);
 
-    /* PA10 TIM1_CH3 — выход генератора (включается из siggen) */
+    /* PB15 TIM1_CH3N — генератор (включается из siggen); PA10 = USART1 RX */
+    __HAL_RCC_GPIOB_CLK_ENABLE();
     g.Pin = SCOPE_TEST_OUT_PIN;
     g.Speed = GPIO_SPEED_FREQ_HIGH;
     g.Alternate = GPIO_AF1_TIM1;
@@ -89,7 +90,7 @@ static void backlight_pwm_init(void)
     HAL_GPIO_Init(SCOPE_TEST_OUT_PORT, &g);
     oc.Pulse = 1400;
     (void)HAL_TIM_PWM_ConfigChannel(&s_htim1, &oc, TIM_CHANNEL_3);
-    /* не стартуем CH3 — ждём siggen_start */
+    /* не стартуем CH3N — ждём siggen_start */
 
     __HAL_TIM_MOE_ENABLE(&s_htim1);
     s_pwm_arr = 2799u;
@@ -194,6 +195,7 @@ void ili9341_pwm_ch3_enable(bool on)
     }
     if (on) {
         GPIO_InitTypeDef g = {0};
+        __HAL_RCC_GPIOB_CLK_ENABLE();
         g.Pin = SCOPE_TEST_OUT_PIN;
         g.Mode = GPIO_MODE_AF_PP;
         g.Pull = GPIO_NOPULL;
@@ -202,12 +204,12 @@ void ili9341_pwm_ch3_enable(bool on)
         HAL_GPIO_Init(SCOPE_TEST_OUT_PORT, &g);
         ch3_apply_compare();
         if (!s_ch3_on) {
-            (void)HAL_TIM_PWM_Start(&s_htim1, TIM_CHANNEL_3);
+            (void)HAL_TIMEx_PWMN_Start(&s_htim1, TIM_CHANNEL_3);
             s_ch3_on = 1;
         }
     } else {
         if (s_ch3_on) {
-            (void)HAL_TIM_PWM_Stop(&s_htim1, TIM_CHANNEL_3);
+            (void)HAL_TIMEx_PWMN_Stop(&s_htim1, TIM_CHANNEL_3);
             s_ch3_on = 0;
         }
         GPIO_InitTypeDef g = {0};

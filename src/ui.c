@@ -3123,10 +3123,10 @@ static void gen_draw_controls(void)
 static void redraw_gen(void)
 {
     ili9341_fill(COLOR_BLACK);
-    draw_header("Генератор PA10");
+    draw_header("Генератор PB15");
     gen_draw_params();
     gen_draw_controls();
-    set_status(siggen_is_run() ? "выход PA10 RUN" : "выход PA10 STOP");
+    set_status(siggen_is_run() ? "выход PB15 RUN" : "выход PB15 STOP");
 }
 
 static void go_gen(void)
@@ -4012,7 +4012,7 @@ static void handle_key(void)
             } else if (s_screen == UI_GEN) {
                 siggen_toggle();
                 gen_draw_controls();
-                set_status(siggen_is_run() ? "выход PA10 RUN" : "выход PA10 STOP");
+                set_status(siggen_is_run() ? "выход PB15 RUN" : "выход PB15 STOP");
             } else if (s_screen == UI_LOG_LIST) {
                 go_log_view(s_log_list_sel);
             } else if (s_screen == UI_LOG_VIEW) {
@@ -4212,7 +4212,7 @@ static void handle_touch(uint16_t x, uint16_t y)
         } else if (hit(&s_gn_run, x, y)) {
             siggen_toggle();
             gen_draw_controls();
-            set_status(siggen_is_run() ? "выход PA10 RUN" : "выход PA10 STOP");
+            set_status(siggen_is_run() ? "выход PB15 RUN" : "выход PB15 STOP");
         } else if (hit(&s_gn_fm, x, y)) {
             siggen_freq_step(-1);
             gen_draw_params();

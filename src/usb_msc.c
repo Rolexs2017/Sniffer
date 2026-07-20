@@ -1,8 +1,9 @@
 /**
  * @file usb_msc.c
- * @brief TinyUSB MSC на W25Q128; RS485 (USART6/PA11-12) отключается на время режима.
+ * @brief TinyUSB MSC на W25Q128; на время MSC паузируем RS485 (SPI/flash).
  *
  * BlackPill: VBUS не разведён → NOVBUSSENS обязателен (см. TinyUSB board.h).
+ * USB D+/D− = PA11/PA12; RS485 = USART1 PA9/PA10 — пины не пересекаются.
  */
 #include "usb_msc.h"
 #include "storage_msc.h"
@@ -17,7 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 
-extern UART_HandleTypeDef huart6;
+extern UART_HandleTypeDef huart1;
 
 static uint8_t s_active;
 static uint8_t s_mounted;
@@ -29,17 +30,17 @@ const char *usb_msc_diag(void)
     return s_diag;
 }
 
-static void restore_usart6(void)
+static void restore_rs485_uart(void)
 {
-    huart6.Instance = USART6;
-    huart6.Init.BaudRate = SNIFF_RS485_BAUD;
-    huart6.Init.WordLength = UART_WORDLENGTH_8B;
-    huart6.Init.StopBits = UART_STOPBITS_1;
-    huart6.Init.Parity = UART_PARITY_NONE;
-    huart6.Init.Mode = UART_MODE_TX_RX;
-    huart6.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-    huart6.Init.OverSampling = UART_OVERSAMPLING_16;
-    (void)HAL_UART_Init(&huart6);
+    huart1.Instance = USART1;
+    huart1.Init.BaudRate = SNIFF_RS485_BAUD;
+    huart1.Init.WordLength = UART_WORDLENGTH_8B;
+    huart1.Init.StopBits = UART_STOPBITS_1;
+    huart1.Init.Parity = UART_PARITY_NONE;
+    huart1.Init.Mode = UART_MODE_TX_RX;
+    huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    huart1.Init.OverSampling = UART_OVERSAMPLING_16;
+    (void)HAL_UART_Init(&huart1);
     sniff_app_resume_rs485();
 }
 
@@ -71,14 +72,7 @@ static void usb_gpio_init(void)
     gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
     gpio.Alternate = GPIO_AF10_OTG_FS;
     HAL_GPIO_Init(GPIOA, &gpio);
-
-    /* TinyUSB family.c: PA9 как VBUS input (на BlackPill VBUS не разведён) */
-    gpio.Pin = GPIO_PIN_9;
-    gpio.Mode = GPIO_MODE_INPUT;
-    gpio.Pull = GPIO_NOPULL;
-    gpio.Speed = GPIO_SPEED_FREQ_HIGH;
-    gpio.Alternate = 0;
-    HAL_GPIO_Init(GPIOA, &gpio);
+    /* PA9 занят USART1 TX (RS485) — VBUS sense не используем (NOVBUSSENS) */
 
     HAL_NVIC_SetPriority(OTG_FS_IRQn, 1, 0);
     HAL_NVIC_EnableIRQ(OTG_FS_IRQn);
@@ -87,7 +81,7 @@ static void usb_gpio_init(void)
 static void usb_gpio_deinit(void)
 {
     HAL_NVIC_DisableIRQ(OTG_FS_IRQn);
-    HAL_GPIO_DeInit(GPIOA, GPIO_PIN_11 | GPIO_PIN_12 | GPIO_PIN_9);
+    HAL_GPIO_DeInit(GPIOA, GPIO_PIN_11 | GPIO_PIN_12);
     __HAL_RCC_USB_OTG_FS_CLK_DISABLE();
 }
 
@@ -113,7 +107,7 @@ bool usb_msc_start(void)
     /* Flash только у MSC: остановить sniff (особенно CAN/MCP на SPI1) */
     sniff_app_set_channels(0);
     sniff_app_pause_rs485();
-    HAL_UART_DeInit(&huart6);
+    HAL_UART_DeInit(&huart1);
 
     /* Макс. SPI1 (~42 МГц) на время копирования с ПК */
     spi1_w25q_boost(true);
@@ -127,14 +121,14 @@ bool usb_msc_start(void)
         snprintf(s_diag, sizeof(s_diag), "NoW25Q %06lX",
                  (unsigned long)(w25q_jedec_id() & 0xFFFFFFu));
         spi1_w25q_boost(false);
-        restore_usart6();
+        restore_rs485_uart();
         storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
     if (!storage_msc_ensure_fat16()) {
         snprintf(s_diag, sizeof(s_diag), "FAT fail");
         spi1_w25q_boost(false);
-        restore_usart6();
+        restore_rs485_uart();
         storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
@@ -149,7 +143,7 @@ bool usb_msc_start(void)
         snprintf(s_diag, sizeof(s_diag), "NOCLK id=0");
         usb_gpio_deinit();
         spi1_w25q_boost(false);
-        restore_usart6();
+        restore_rs485_uart();
         storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
@@ -159,7 +153,7 @@ bool usb_msc_start(void)
         snprintf(s_diag, sizeof(s_diag), "tud_init fail");
         usb_gpio_deinit();
         spi1_w25q_boost(false);
-        restore_usart6();
+        restore_rs485_uart();
         storage_owner_release(STORAGE_OWNER_USB);
         return false;
     }
@@ -195,7 +189,7 @@ void usb_msc_stop(void)
     (void)tud_deinit(0);
 
     usb_gpio_deinit();
-    restore_usart6();
+    restore_rs485_uart();
 
     s_active = 0;
     s_mounted = 0;

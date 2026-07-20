@@ -6,7 +6,7 @@
 #include "tusb.h"
 
 extern UART_HandleTypeDef huart2;
-extern UART_HandleTypeDef huart6;
+extern UART_HandleTypeDef huart1;
 
 void NMI_Handler(void)
 {
@@ -60,9 +60,9 @@ void USART2_IRQHandler(void)
     HAL_UART_IRQHandler(&huart2);
 }
 
-void USART6_IRQHandler(void)
+void USART1_IRQHandler(void)
 {
-    HAL_UART_IRQHandler(&huart6);
+    HAL_UART_IRQHandler(&huart1);
 }
 
 void EXTI1_IRQHandler(void)

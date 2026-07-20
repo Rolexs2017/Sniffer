@@ -4,7 +4,7 @@
  *
  * Важно:
  *  - У F411 нет bxCAN → CAN через внешний MCP2515 (SPI1, CS=PB0).
- *  - У F411 нет USART3 → RS485 на USART6 (PA12 RX); конфликт с USB D+/D−.
+ *  - RS485 на USART1 (PA9 TX / PA10 RX) — USB D+/D− свободны (PA11/PA12).
  *  - W25Q128 снизу платы: SPI1 PA4/PA5/PA6/PA7.
  */
 #ifndef SNIFFER_CONFIG_H
@@ -93,9 +93,9 @@ extern "C" {
 /* Осциллограф: ADC1_IN2 */
 #define SCOPE_ADC_PORT          GPIOA
 #define SCOPE_ADC_PIN           GPIO_PIN_2
-/* Тестовый меандр 30 кГц (TIM1_CH3) — замкнуть на SCOPE_ADC_PIN */
-#define SCOPE_TEST_OUT_PORT     GPIOA
-#define SCOPE_TEST_OUT_PIN      GPIO_PIN_10
+/* Генератор: TIM1_CH3N на PB15 (PA10 занят USART1 RX; замкни на SCOPE_ADC_PIN) */
+#define SCOPE_TEST_OUT_PORT     GPIOB
+#define SCOPE_TEST_OUT_PIN      GPIO_PIN_15
 
 /* Внешний MCP2515 (опционально) — тот же SPI1, отдельный CS */
 #define MCP2515_CS_PORT         GPIOB

@@ -1,6 +1,6 @@
 /**
  * @file siggen.c
- * @brief PA10 = TIM1_CH3; частота TIM1 общая с подсветкой (CH1).
+ * @brief PB15 = TIM1_CH3N; частота TIM1 общая с подсветкой (CH1).
  */
 #include "siggen.h"
 #include "ili9341.h"
@@ -51,7 +51,7 @@ bool siggen_init(void)
     s_duty_pct = 50u;
     s_run = 0;
     /* Старт: 30 кГц 50% тестовый меандр (как раньше) — пока ген не в Stop явно.
-     * Держим Stop, PA10 low; пользователь жмёт Пуск. */
+     * Держим Stop, PB15 low; пользователь жмёт Пуск. */
     if (ili9341_pwm_ready()) {
         ili9341_pwm_ch3_enable(false);
     }

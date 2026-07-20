@@ -24,18 +24,18 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
         HAL_GPIO_Init(GPIOA, &gpio);
         HAL_NVIC_SetPriority(USART2_IRQn, 1, 0);
         HAL_NVIC_EnableIRQ(USART2_IRQn);
-    } else if (huart->Instance == USART6) {
-        /* RS485: PA11 TX, PA12 RX (USB pins — не совмещать с USB Device) */
-        __HAL_RCC_USART6_CLK_ENABLE();
+    } else if (huart->Instance == USART1) {
+        /* RS485: PA9 TX (DI), PA10 RX (RO) — USB остаётся на PA11/PA12 */
+        __HAL_RCC_USART1_CLK_ENABLE();
         __HAL_RCC_GPIOA_CLK_ENABLE();
-        gpio.Pin = GPIO_PIN_11 | GPIO_PIN_12;
+        gpio.Pin = GPIO_PIN_9 | GPIO_PIN_10;
         gpio.Mode = GPIO_MODE_AF_PP;
         gpio.Pull = GPIO_PULLUP;
         gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-        gpio.Alternate = GPIO_AF8_USART6;
+        gpio.Alternate = GPIO_AF7_USART1;
         HAL_GPIO_Init(GPIOA, &gpio);
-        HAL_NVIC_SetPriority(USART6_IRQn, 1, 0);
-        HAL_NVIC_EnableIRQ(USART6_IRQn);
+        HAL_NVIC_SetPriority(USART1_IRQn, 1, 0);
+        HAL_NVIC_EnableIRQ(USART1_IRQn);
     }
 }
 
@@ -45,10 +45,10 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef *huart)
         __HAL_RCC_USART2_CLK_DISABLE();
         HAL_GPIO_DeInit(GPIOA, GPIO_PIN_3);
         HAL_NVIC_DisableIRQ(USART2_IRQn);
-    } else if (huart->Instance == USART6) {
-        __HAL_RCC_USART6_CLK_DISABLE();
-        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_11 | GPIO_PIN_12);
-        HAL_NVIC_DisableIRQ(USART6_IRQn);
+    } else if (huart->Instance == USART1) {
+        __HAL_RCC_USART1_CLK_DISABLE();
+        HAL_GPIO_DeInit(GPIOA, GPIO_PIN_9 | GPIO_PIN_10);
+        HAL_NVIC_DisableIRQ(USART1_IRQn);
     }
 }
 

@@ -16,14 +16,14 @@
 SPI_HandleTypeDef  hspi1;
 SPI_HandleTypeDef  hspi3;
 UART_HandleTypeDef huart2;
-UART_HandleTypeDef huart6;
+UART_HandleTypeDef huart1;
 
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_SPI1_Init(void);
 static void MX_SPI3_Init(void);
 static void MX_USART2_Init(void);
-static void MX_USART6_Init(void);
+static void MX_USART1_Init(void);
 
 int main(void)
 {
@@ -34,7 +34,7 @@ int main(void)
     MX_SPI1_Init();
     MX_SPI3_Init();
     MX_USART2_Init();
-    MX_USART6_Init();
+    MX_USART1_Init();
 
     if (!w25q_init()) {
         HAL_Delay(20);
@@ -213,18 +213,18 @@ static void MX_USART2_Init(void)
     }
 }
 
-static void MX_USART6_Init(void)
+static void MX_USART1_Init(void)
 {
-    /* PA11 TX / PA12 RX — USB pins; нужны для Modbus scan на RS485 */
-    huart6.Instance = USART6;
-    huart6.Init.BaudRate = SNIFF_RS485_BAUD;
-    huart6.Init.WordLength = UART_WORDLENGTH_8B;
-    huart6.Init.StopBits = UART_STOPBITS_1;
-    huart6.Init.Parity = UART_PARITY_NONE;
-    huart6.Init.Mode = UART_MODE_TX_RX;
-    huart6.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-    huart6.Init.OverSampling = UART_OVERSAMPLING_16;
-    if (HAL_UART_Init(&huart6) != HAL_OK) {
+    /* PA9 TX / PA10 RX — RS485 MAX3485 DI/RO (USB на PA11/PA12) */
+    huart1.Instance = USART1;
+    huart1.Init.BaudRate = SNIFF_RS485_BAUD;
+    huart1.Init.WordLength = UART_WORDLENGTH_8B;
+    huart1.Init.StopBits = UART_STOPBITS_1;
+    huart1.Init.Parity = UART_PARITY_NONE;
+    huart1.Init.Mode = UART_MODE_TX_RX;
+    huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    huart1.Init.OverSampling = UART_OVERSAMPLING_16;
+    if (HAL_UART_Init(&huart1) != HAL_OK) {
         Error_Handler();
     }
 }

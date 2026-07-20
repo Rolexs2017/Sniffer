@@ -4,15 +4,17 @@
 
 Краткая версия также в [README.md](../README.md#подключение-к-stm32).
 
+Схема: [`wiring_overview.svg`](wiring_overview.svg) / [`wiring_overview.png`](wiring_overview.png).
+
 ## Важно про F411
 
 | Ограничение | Как обходим |
 |-------------|-------------|
 | Нет bxCAN | Внешний **MCP2515** на SPI1 (CS=PB0, INT=PB1) |
-| Нет USART3 | RS485 на **USART6 / PA11–PA12** |
-| PA11/PA12 = USB | **Взаимоисключающе:** в UI «USB-накопитель» RS485 отключается, пины → USB OTG FS |
+| USB D+/D− = PA11/PA12 | RS485 на **USART1 / PA9–PA10** — пины **не пересекаются** |
 | SPI1 занят W25Q | MCP2515 делит SPI1, отдельный CS |
 | Дисплей | **SPI3** (PB3–5) |
+| Генератор | **PB15** TIM1_CH3N (PA10 занят USART1 RX) |
 
 ## Схема блоков
 
@@ -24,9 +26,10 @@ flowchart TB
   MCU -->|SPI1 + PB0/PB1| MCP["MCP2515 CAN"]
   MCU -->|SPI3 PB3-5 + GPIO| TFT["2.8″ ILI9341 + XPT2046"]
   MCU -->|USART2 PA3| UART["UART sniff RX"]
-  MCU -->|USART6 PA11/12 + PB2| RS["RS485 / Modbus"]
+  MCU -->|USART1 PA9/10 + PB2| RS["RS485 / Modbus"]
   MCU -->|PB6/PB7| I2C["I2C sniff / scan"]
   MCU -->|USB PA11/12| MSC["USB MSC том SNIFFER"]
+  MCU -->|PB15 TIM1_CH3N| GEN["Генератор"]
 ```
 
 ## Полная таблица пинов
@@ -41,11 +44,11 @@ flowchart TB
 | PA5 | SPI1 SCK | OUT | W25Q + MCP2515 |
 | PA6 | SPI1 MISO | IN | |
 | PA7 | SPI1 MOSI | OUT | |
-| PA8 | TFT BL | OUT PWM | TIM1_CH1, 30 кГц |
-| PA9 | — / VBUS sense | IN | при USB MSC (TinyUSB) |
-| PA10 | тест 30 кГц | OUT PWM | TIM1_CH3 50% — замкни на PA2 |
-| PA11 | USART6 TX / USB D− | — | RS485 **или** USB |
-| PA12 | USART6 RX / USB D+ | — | RS485 **или** USB |
+| PA8 | TFT BL | OUT PWM | TIM1_CH1 |
+| PA9 | USART1 TX | OUT | RS485 **DI** |
+| PA10 | USART1 RX | IN | RS485 **RO** |
+| PA11 | USB D− | — | только USB OTG FS |
+| PA12 | USB D+ | — | только USB OTG FS |
 | PA15 | T_CS | OUT | Touch chip-select |
 | PB0 | MCP2515 CS | OUT | Soft CS |
 | PB1 | MCP2515 INT | IN, EXTI | Falling |
@@ -58,6 +61,10 @@ flowchart TB
 | PB8 | TFT CS | OUT | |
 | PB9 | TFT DC | OUT | |
 | PB10 | TFT RST | OUT | |
+| PB12 | RS485 VCC en | OUT | HIGH = модуль включён |
+| PB13 | — | — | свободен |
+| PB14 | — | — | свободен |
+| PB15 | генератор | OUT PWM | TIM1_CH3N — замкни на PA2 для теста scope |
 | PC13 | LED | OUT | Active low |
 
 ## Дисплей 2.8" SPI ILI9341 + Touch
@@ -91,19 +98,25 @@ PB1 INT  ─── INT
 
 Кварц на модуле: по умолчанию `MCP2515_OSC_HZ = 8 MHz` (`sniffer_config.h`).
 
-## RS485 (USART6)
+## RS485 (USART1) + USB
 
 ```
-PA11 ─── DI  (TX)
-PA12 ─── RO  (RX)
+PA9  ─── DI  (TX)     USART1
+PA10 ─── RO  (RX)     USART1
 PB2  ─── DE+RE (LOW = приём)
+PB12 ─── VCC enable модуля (опционально)
+
+PA11/PA12 ─── USB D−/D+  (разъём BlackPill)
 ```
 
-В режиме **USB-накопитель** эти пины отдаются USB; RS485 паузируется в софте.
+**Перепайка со старой схемы:** DI/RO снять с PA11/PA12 и повесить на PA9/PA10.  
+Иначе USB снова будет «подгружен» модулем RS485.
+
+В режиме **USB-накопитель** RS485 паузируется (flash/SPI), но пины UART с USB больше не делятся.
 
 ## Onboard W25Q128
 
-Уже разведён на плате: **SPI1 PA4–PA7**. Используется для USB MSC и файлов логов сниффера (`MB.SNF`, `UART.SNF`, …).
+Уже разведён на плате: **SPI1 PA4–PA7**. Используется для USB MSC и файлов логов сниффера.
 
 ## Кварц / прошивка
 

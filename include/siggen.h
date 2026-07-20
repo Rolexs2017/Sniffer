@@ -1,6 +1,6 @@
 /**
  * @file siggen.h
- * @brief Генератор импульсов на PA10 (TIM1_CH3): частота + заполнение.
+ * @brief Генератор импульсов на PB15 (TIM1_CH3N): частота + заполнение.
  */
 #ifndef SIGGEN_H
 #define SIGGEN_H

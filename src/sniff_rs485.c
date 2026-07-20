@@ -1,6 +1,6 @@
 /**
  * @file sniff_rs485.c
- * @brief RS485 listen-only via USART6 + DE pin held LOW.
+ * @brief RS485 listen-only via USART1 + DE pin held LOW.
  */
 #include "sniff_rs485.h"
 #include "sniffer_config.h"
@@ -8,7 +8,7 @@
 #include "main.h"
 #include <string.h>
 
-extern UART_HandleTypeDef huart6;
+extern UART_HandleTypeDef huart1;
 
 static bool     s_enabled = true;
 static uint8_t  s_buf[SNIFF_UART_RX_BUF];
@@ -75,18 +75,18 @@ void sniff_rs485_set_hw_apply(bool on)
 
 void sniff_rs485_flush_rx(void)
 {
-    while (__HAL_UART_GET_FLAG(&huart6, UART_FLAG_RXNE)) {
-        (void)huart6.Instance->DR;
+    while (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_RXNE)) {
+        (void)huart1.Instance->DR;
     }
-    __HAL_UART_CLEAR_OREFLAG(&huart6);
+    __HAL_UART_CLEAR_OREFLAG(&huart1);
 }
 
 void sniff_rs485_clear_buffer(void)
 {
-    HAL_NVIC_DisableIRQ(USART6_IRQn);
+    HAL_NVIC_DisableIRQ(USART1_IRQn);
     s_len = 0;
     s_last_cyc = 0;
-    HAL_NVIC_EnableIRQ(USART6_IRQn);
+    HAL_NVIC_EnableIRQ(USART1_IRQn);
 }
 
 void sniff_rs485_bus_reset(void)
@@ -95,12 +95,12 @@ void sniff_rs485_bus_reset(void)
     if (!s_hw_apply) {
         return;
     }
-    (void)HAL_UART_AbortReceive_IT(&huart6);
-    __HAL_UART_CLEAR_PEFLAG(&huart6);
-    __HAL_UART_CLEAR_FEFLAG(&huart6);
-    __HAL_UART_CLEAR_NEFLAG(&huart6);
-    __HAL_UART_CLEAR_OREFLAG(&huart6);
-    huart6.ErrorCode = HAL_UART_ERROR_NONE;
+    (void)HAL_UART_AbortReceive_IT(&huart1);
+    __HAL_UART_CLEAR_PEFLAG(&huart1);
+    __HAL_UART_CLEAR_FEFLAG(&huart1);
+    __HAL_UART_CLEAR_NEFLAG(&huart1);
+    __HAL_UART_CLEAR_OREFLAG(&huart1);
+    huart1.ErrorCode = HAL_UART_ERROR_NONE;
     sniff_rs485_flush_rx();
     (void)sniff_rs485_apply_hw(true);
     de_listen();
@@ -127,11 +127,11 @@ bool sniff_rs485_apply_hw(bool tx_rx_mode)
     if (!s_hw_apply) {
         return false;
     }
-    HAL_UART_Abort_IT(&huart6);
-    huart6.Init.BaudRate = s_baud;
-    sniff_uart_apply_format(&huart6, s_fmt);
-    huart6.Init.Mode = tx_rx_mode ? UART_MODE_TX_RX : UART_MODE_RX;
-    if (HAL_UART_Init(&huart6) != HAL_OK) {
+    HAL_UART_Abort_IT(&huart1);
+    huart1.Init.BaudRate = s_baud;
+    sniff_uart_apply_format(&huart1, s_fmt);
+    huart1.Init.Mode = tx_rx_mode ? UART_MODE_TX_RX : UART_MODE_RX;
+    if (HAL_UART_Init(&huart1) != HAL_OK) {
         return false;
     }
     de_listen();
@@ -154,10 +154,10 @@ void sniff_rs485_set_config(uint32_t baud, sniff_uart_format_t fmt)
         return;
     }
 
-    HAL_UART_Abort_IT(&huart6);
-    huart6.Init.BaudRate = baud;
-    sniff_uart_apply_format(&huart6, fmt);
-    (void)HAL_UART_Init(&huart6);
+    HAL_UART_Abort_IT(&huart1);
+    huart1.Init.BaudRate = baud;
+    sniff_uart_apply_format(&huart1, fmt);
+    (void)HAL_UART_Init(&huart1);
     de_listen();
 }
 
@@ -225,8 +225,8 @@ void sniff_rs485_poll(void)
     }
     dwt_init_once();
     if (cyc_elapsed(s_last_cyc) >= s_idle_cyc) {
-        HAL_NVIC_DisableIRQ(USART6_IRQn);
+        HAL_NVIC_DisableIRQ(USART1_IRQn);
         emit_frame();
-        HAL_NVIC_EnableIRQ(USART6_IRQn);
+        HAL_NVIC_EnableIRQ(USART1_IRQn);
     }
 }

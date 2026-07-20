@@ -1,6 +1,6 @@
 /**
  * @file scan_modbus.c
- * @brief Modbus-RTU address scan + register map read on USART6 + RS485 DE.
+ * @brief Modbus-RTU address scan + register map read on USART1 + RS485 DE.
  */
 #include "scan_modbus.h"
 #include "sniff_app.h"
@@ -11,7 +11,7 @@
 #include "main.h"
 #include <string.h>
 
-extern UART_HandleTypeDef huart6;
+extern UART_HandleTypeDef huart1;
 
 static void scan_wdt_kick(void)
 {
@@ -26,10 +26,10 @@ static void de_tx(bool on)
 
 static void uart_flush_rx(void)
 {
-    while (__HAL_UART_GET_FLAG(&huart6, UART_FLAG_RXNE)) {
-        (void)huart6.Instance->DR;
+    while (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_RXNE)) {
+        (void)huart1.Instance->DR;
     }
-    __HAL_UART_CLEAR_OREFLAG(&huart6);
+    __HAL_UART_CLEAR_OREFLAG(&huart1);
 }
 
 static bool mb_tx_req(const uint8_t *req, uint16_t req_len)
@@ -39,12 +39,12 @@ static bool mb_tx_req(const uint8_t *req, uint16_t req_len)
     /* DE до первого бита + после TC — иначе MAX3485 не выдаёт/обрезает кадр */
     sniff_rs485_turnaround_delay();
 
-    if (HAL_UART_Transmit(&huart6, (uint8_t *)req, req_len, 100) != HAL_OK) {
+    if (HAL_UART_Transmit(&huart1, (uint8_t *)req, req_len, 100) != HAL_OK) {
         de_tx(false);
         return false;
     }
     uint32_t tc0 = HAL_GetTick();
-    while (__HAL_UART_GET_FLAG(&huart6, UART_FLAG_TC) == RESET) {
+    while (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_TC) == RESET) {
         scan_wdt_kick();
         if ((HAL_GetTick() - tc0) > 100u) {
             de_tx(false);
@@ -75,8 +75,8 @@ static bool mb_rx_fc(uint8_t addr, uint8_t fc, uint8_t *data_out, uint8_t expect
 
     while ((HAL_GetTick() - t0) < timeout_ms) {
         scan_wdt_kick();
-        if (__HAL_UART_GET_FLAG(&huart6, UART_FLAG_RXNE)) {
-            uint8_t b = (uint8_t)(huart6.Instance->DR & 0xFF);
+        if (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_RXNE)) {
+            uint8_t b = (uint8_t)(huart1.Instance->DR & 0xFF);
             if (got < sizeof(rsp)) {
                 rsp[got++] = b;
             } else {
@@ -132,8 +132,8 @@ static bool mb_rx_any(uint8_t addr, uint16_t timeout_ms, bool accept_exc)
 
     while ((HAL_GetTick() - t0) < timeout_ms) {
         scan_wdt_kick();
-        if (__HAL_UART_GET_FLAG(&huart6, UART_FLAG_RXNE)) {
-            uint8_t b = (uint8_t)(huart6.Instance->DR & 0xFF);
+        if (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_RXNE)) {
+            uint8_t b = (uint8_t)(huart1.Instance->DR & 0xFF);
             if (got < sizeof(rsp)) {
                 rsp[got++] = b;
             } else {
@@ -226,7 +226,7 @@ static bool probe_addr(uint8_t addr, uint16_t timeout_ms)
 static bool mb_bus_begin(void)
 {
     sniff_rs485_enable(false);
-    HAL_UART_Abort_IT(&huart6);
+    HAL_UART_Abort_IT(&huart1);
     de_tx(false);
     sniff_rs485_set_hw_apply(true);
     if (!sniff_rs485_apply_hw(true)) {

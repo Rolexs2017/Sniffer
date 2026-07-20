@@ -34,7 +34,7 @@ uint16_t ili9341_str_width(const char *s, uint8_t scale);
 void ili9341_set_backlight(uint8_t percent);
 uint8_t ili9341_get_backlight(void);
 
-/** TIM1 общий: подсветка CH1 + генератор PA10 CH3 */
+/** TIM1 общий: подсветка CH1 (PA8) + генератор CH3N (PB15) */
 bool     ili9341_pwm_ready(void);
 uint32_t ili9341_pwm_get_hz(void);
 bool     ili9341_pwm_set_hz(uint32_t hz);

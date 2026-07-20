@@ -12,7 +12,7 @@
 #include <string.h>
 
 extern UART_HandleTypeDef huart2;
-extern UART_HandleTypeDef huart6;
+extern UART_HandleTypeDef huart1;
 
 static uint8_t s_channels = SNIFF_DEFAULT_CHANNELS;
 static uint32_t s_usart_baud = SNIFF_USART_BAUD;
@@ -24,12 +24,12 @@ static uint8_t s_rs485_paused;
 static uint8_t s_rs485_pwr_hold;
 
 static uint8_t s_u2;
-static uint8_t s_u6;
+static uint8_t s_u1;
 
 static volatile uint8_t s_u2_need_recover;
-static volatile uint8_t s_u6_need_recover;
+static volatile uint8_t s_u1_need_recover;
 static uint32_t s_u2_next_ms;
-static uint32_t s_u6_next_ms;
+static uint32_t s_u1_next_ms;
 
 static void apply_channels(void)
 {
@@ -55,8 +55,8 @@ static void uart_start_it(void)
         (void)HAL_UART_Receive_IT(&huart2, &s_u2, 1);
     }
     if (!s_rs485_paused && (s_channels & SNIFF_CH_RS485) && s_rs485_pwr_hold > 0u) {
-        uart_clear_errors(&huart6);
-        (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
+        uart_clear_errors(&huart1);
+        (void)HAL_UART_Receive_IT(&huart1, &s_u1, 1);
     }
 }
 
@@ -85,17 +85,17 @@ static void recover_usart6(void)
 {
     uint32_t now = HAL_GetTick();
     if (s_rs485_paused) {
-        s_u6_need_recover = 0;
+        s_u1_need_recover = 0;
         return;
     }
-    if (now < s_u6_next_ms) {
+    if (now < s_u1_next_ms) {
         return;
     }
-    s_u6_next_ms = now + SNIFF_UART_RECOVER_DELAY_MS;
-    s_u6_need_recover = 0;
+    s_u1_next_ms = now + SNIFF_UART_RECOVER_DELAY_MS;
+    s_u1_need_recover = 0;
     sniff_app_rs485_bus_recover();
-    if (HAL_UART_Receive_IT(&huart6, &s_u6, 1) != HAL_OK) {
-        s_u6_need_recover = 1;
+    if (HAL_UART_Receive_IT(&huart1, &s_u1, 1) != HAL_OK) {
+        s_u1_need_recover = 1;
     }
 }
 
@@ -107,7 +107,7 @@ static void uart_health_check(void)
         }
     }
     if (!s_rs485_paused && (s_channels & SNIFF_CH_RS485) != 0) {
-        if (s_u6_need_recover || huart6.RxState != HAL_UART_STATE_BUSY_RX) {
+        if (s_u1_need_recover || huart1.RxState != HAL_UART_STATE_BUSY_RX) {
             recover_usart6();
         }
     }
@@ -177,7 +177,7 @@ void sniff_app_rs485_pwr_unhold(void)
     }
     if (s_rs485_pwr_hold == 0u) {
         sniff_rs485_enable(false);
-        (void)HAL_UART_AbortReceive_IT(&huart6);
+        (void)HAL_UART_AbortReceive_IT(&huart1);
         sniff_rs485_clear_buffer();
         sniff_rs485_set_hw_apply(false);
         SNIFF_RS485_PWR_OFF();
@@ -188,7 +188,7 @@ void sniff_app_rs485_pwr_cut(void)
 {
     s_rs485_pwr_hold = 0u;
     sniff_rs485_enable(false);
-    (void)HAL_UART_AbortReceive_IT(&huart6);
+    (void)HAL_UART_AbortReceive_IT(&huart1);
     sniff_rs485_clear_buffer();
     sniff_rs485_set_hw_apply(false);
     SNIFF_RS485_PWR_OFF();
@@ -210,8 +210,8 @@ void sniff_app_rs485_listen_resume(void)
         return;
     }
     sniff_app_rs485_bus_recover();
-    uart_clear_errors(&huart6);
-    (void)HAL_UART_Receive_IT(&huart6, &s_u6, 1);
+    uart_clear_errors(&huart1);
+    (void)HAL_UART_Receive_IT(&huart1, &s_u1, 1);
 }
 
 void sniff_app_pause_rs485(void)
@@ -219,7 +219,7 @@ void sniff_app_pause_rs485(void)
     sniff_app_rs485_pwr_cut();
     s_rs485_paused = 1;
     sniff_rs485_enable(false);
-    (void)HAL_UART_AbortReceive_IT(&huart6);
+    (void)HAL_UART_AbortReceive_IT(&huart1);
 }
 
 void sniff_app_resume_rs485(void)
@@ -316,7 +316,7 @@ void sniff_app_set_channels(uint8_t channels)
         (void)HAL_UART_AbortReceive_IT(&huart2);
     }
     if ((prev & SNIFF_CH_RS485) && !(s_channels & SNIFF_CH_RS485) && !s_rs485_paused) {
-        (void)HAL_UART_AbortReceive_IT(&huart6);
+        (void)HAL_UART_AbortReceive_IT(&huart1);
     }
     if (!s_rs485_paused) {
         uart_start_it();
@@ -335,11 +335,11 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
         if (HAL_UART_Receive_IT(&huart2, &s_u2, 1) != HAL_OK) {
             s_u2_need_recover = 1;
         }
-    } else if (huart->Instance == USART6) {
+    } else if (huart->Instance == USART1) {
         if (!s_rs485_paused) {
-            sniff_rs485_on_byte(s_u6);
-            if (HAL_UART_Receive_IT(&huart6, &s_u6, 1) != HAL_OK) {
-                s_u6_need_recover = 1;
+            sniff_rs485_on_byte(s_u1);
+            if (HAL_UART_Receive_IT(&huart1, &s_u1, 1) != HAL_OK) {
+                s_u1_need_recover = 1;
             }
         }
     }
@@ -349,8 +349,8 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == USART2) {
         s_u2_need_recover = 1;
-    } else if (huart->Instance == USART6) {
-        s_u6_need_recover = 1;
+    } else if (huart->Instance == USART1) {
+        s_u1_need_recover = 1;
     }
 }
 
