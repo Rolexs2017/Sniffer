@@ -77,6 +77,7 @@ static char        s_open_name[13]; /* текущее 8.3 имя открыто�
 
 static bool log_ensure_cluster(void);
 static bool log_truncate_open(void);
+static bool log_finalize_chain(void);
 static bool write_raw_direct(const void *data, uint16_t len);
 static void snf_fill_iv(uint8_t iv[SNF_IV_SIZE]);
 static bool snf_flush_header(bool restore_pos);
@@ -402,36 +403,88 @@ static bool log_seek_end(void)
 }
 
 /*
- * A reset after FAT allocation can leave a valid chain longer than the
- * directory size.  Publish the allocated cluster boundary before appending:
- * Windows can mount the file without following an orphaned tail.
+ * Согласовать file_size и цепочку FAT: EOF на последнем кластере,
+ * лишние кластеры освободить, при битой/короткой цепочке усечь size.
  */
-static bool log_recover_allocated_size(void)
+static bool log_finalize_chain(void)
 {
+    uint32_t csize = (uint32_t)s_log.spc * 512u;
+
+    if (s_log.file_size == 0u) {
+        if (s_log.first_cl >= 2u) {
+            if (!fat16_free_chain(s_log.first_cl)) {
+                return false;
+            }
+            s_log.first_cl = 0;
+        }
+        s_log.cur_cl = 0;
+        s_log.pos_in_file = 0;
+        return true;
+    }
+
+    if (s_log.first_cl < 2u) {
+        s_log.file_size = 0;
+        return true;
+    }
+
+    uint32_t need = (s_log.file_size + csize - 1u) / csize;
     uint16_t cl = s_log.first_cl;
-    uint16_t count = 0;
+    uint32_t count = 0;
     uint16_t guard = 0;
 
     while (cl >= 2u && cl < 0xFFF8u && guard++ <= s_log.max_cl) {
-        uint16_t next = 0;
         count++;
+        uint16_t next = 0;
         if (!fat16_get(cl, &next)) {
             return false;
         }
+
+        if (count >= need) {
+            if (next < 0xFFF8u) {
+                if (next >= 2u) {
+                    if (!fat16_set(cl, 0xFFFF)) {
+                        return false;
+                    }
+                    if (!fat16_free_chain(next)) {
+                        return false;
+                    }
+                } else if (next != 0u) {
+                    if (!fat16_set(cl, 0xFFFF)) {
+                        return false;
+                    }
+                }
+            }
+            s_log.cur_cl = cl;
+            return true;
+        }
+
         if (next >= 0xFFF8u) {
-            break;
+            s_log.file_size = count * csize;
+            s_log.cur_cl = cl;
+            return true;
         }
         if (next < 2u) {
-            /* битая цепочка — обрезаем до уже пройденных кластеров */
-            break;
+            s_log.file_size = count * csize;
+            if (!fat16_set(cl, 0xFFFF)) {
+                return false;
+            }
+            s_log.cur_cl = cl;
+            return true;
         }
         cl = next;
     }
+    return false;
+}
 
-    uint32_t allocated = (uint32_t)count * (uint32_t)s_log.spc * 512u;
-    if (allocated != s_log.file_size) {
-        /* Дир больше цепочки — усечь; цепочка больше дира — опубликовать границу. */
-        s_log.file_size = allocated;
+static bool log_recover_allocated_size(void)
+{
+    uint16_t saved_first = s_log.first_cl;
+    uint32_t saved_size = s_log.file_size;
+
+    if (!log_finalize_chain()) {
+        return false;
+    }
+    if (s_log.first_cl != saved_first || s_log.file_size != saved_size) {
         if (!dir_update_size() || !storage_msc_sync()) {
             return false;
         }
@@ -593,6 +646,68 @@ bool storage_log_seed_empty(void)
         if (!storage_log_begin(name) || !storage_log_end()) {
             return false;
         }
+    }
+    return true;
+}
+
+bool storage_log_repair_fat(void)
+{
+    fat_log_t saved = s_log;
+    bool changed = false;
+
+    if (!storage_msc_ensure_fat16() || !log_load_bpb()) {
+        s_log = saved;
+        return false;
+    }
+
+    for (uint16_t i = 0; i < s_log.root_ent; i++) {
+        uint8_t ent[32];
+        uint16_t orig_first;
+        uint32_t orig_size;
+
+        watchdog_kick();
+        if (!dir_read_entry(i, ent)) {
+            continue;
+        }
+        if (ent[0] == 0x00) {
+            break;
+        }
+        if (ent[0] == 0xE5) {
+            continue;
+        }
+        if ((ent[11] & 0x08) || (ent[11] & 0x10)) {
+            continue;
+        }
+
+        orig_first = get_u16(&ent[26]);
+        orig_size = get_u32(&ent[28]);
+        if (orig_first < 2u && orig_size == 0u) {
+            continue;
+        }
+
+        s_log.first_cl = orig_first;
+        s_log.file_size = orig_size;
+        s_log.cur_cl = 0;
+        s_log.pos_in_file = 0;
+
+        if (!log_finalize_chain()) {
+            s_log = saved;
+            return false;
+        }
+        if (s_log.first_cl != orig_first || s_log.file_size != orig_size) {
+            put_u16(&ent[26], s_log.first_cl);
+            put_u32(&ent[28], s_log.file_size);
+            if (!dir_write_entry(i, ent)) {
+                s_log = saved;
+                return false;
+            }
+            changed = true;
+        }
+    }
+
+    s_log = saved;
+    if (changed) {
+        return storage_msc_sync();
     }
     return true;
 }
@@ -1099,6 +1214,12 @@ bool storage_log_end(void)
             return false;
         }
     }
+    if (!log_finalize_chain()) {
+        s_log.open = 0;
+        s_snf_active = 0;
+        storage_owner_release(STORAGE_OWNER_LOGGING);
+        return false;
+    }
     if (!dir_update_size()) {
         s_log.open = 0;
         s_snf_active = 0;
@@ -1109,6 +1230,7 @@ bool storage_log_end(void)
     s_log.open = 0;
     s_snf_active = 0;
     storage_owner_release(STORAGE_OWNER_LOGGING);
+    storage_log_q_reset_error();
     return ok;
 }
 

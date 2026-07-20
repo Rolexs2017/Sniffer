@@ -100,8 +100,12 @@ bool usb_msc_start(void)
     SystemCoreClockUpdate();
     snprintf(s_diag, sizeof(s_diag), "CLK=%lu", (unsigned long)SystemCoreClock);
 
-    if (!storage_log_q_flush() || !storage_log_end() ||
-        !storage_owner_acquire(STORAGE_OWNER_USB)) {
+    storage_log_q_reset_error();
+    (void)storage_log_q_flush();
+    (void)storage_log_end();
+    (void)storage_log_repair_fat();
+    (void)storage_msc_sync();
+    if (!storage_owner_acquire(STORAGE_OWNER_USB)) {
         snprintf(s_diag, sizeof(s_diag), "Storage busy");
         return false;
     }
@@ -169,7 +173,11 @@ bool usb_msc_start(void)
     blackpill_vbus_sense_off();
     tud_connect();
 
-    snprintf(s_diag, sizeof(s_diag), "ID=%08lX FAT OK", (unsigned long)usb_gsnpsid());
+    if (!storage_msc_fat16_windows_ok()) {
+        snprintf(s_diag, sizeof(s_diag), "Format! ID=%08lX", (unsigned long)usb_gsnpsid());
+    } else {
+        snprintf(s_diag, sizeof(s_diag), "ID=%08lX FAT OK", (unsigned long)usb_gsnpsid());
+    }
 
     s_active = 1;
     s_mounted = 0;

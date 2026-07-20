@@ -33,6 +33,8 @@ bool     storage_msc_sync(void);
 bool     storage_msc_ensure_fat16(void); /* разметка, если нет FAT */
 bool     storage_msc_format(void);       /* принудительная переразметка */
 bool     storage_msc_get_space(storage_msc_space_t *out);
+/** false — том с spc=8 и т.п.; Windows может давать «файл повреждён», нужен Format. */
+bool     storage_msc_fat16_windows_ok(void);
 
 /* Простой append-лог в корне FAT16 (8.3), напр. "MB.SNF" */
 bool     storage_log_begin(const char *name_8_3);
@@ -49,6 +51,8 @@ bool     storage_log_delete(const char *name_8_3);
 bool     storage_log_clear_all(void);
 /** Создать пустые файлы всех логов и карт (после format). */
 bool     storage_log_seed_empty(void);
+/** Починить цепочки FAT vs размер файлов перед USB (корень тома). */
+bool     storage_log_repair_fat(void);
 /** Размер файла 8.3 (0 и false — нет файла). */
 bool     storage_log_stat(const char *name_8_3, uint32_t *size_out);
 /** Чтение куска файла с offset (не трогает открытый append-лог другого файла). */

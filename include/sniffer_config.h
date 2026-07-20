@@ -45,7 +45,7 @@ extern "C" {
 #endif
 
 #ifndef SNIFF_UART_RX_BUF
-#define SNIFF_UART_RX_BUF       256u
+#define SNIFF_UART_RX_BUF       280u
 #endif
 
 #ifndef SNIFF_FRAME_QUEUE
@@ -71,6 +71,14 @@ extern "C" {
 /* RS485 DE/RE — LOW = listen */
 #define SNIFF_RS485_DE_PORT     GPIOB
 #define SNIFF_RS485_DE_PIN      GPIO_PIN_2
+
+/* RS485 module VCC enable (PB12): HIGH = powered, LOW = off (USB MSC) */
+#define SNIFF_RS485_PWR_PORT    GPIOB
+#define SNIFF_RS485_PWR_PIN     GPIO_PIN_12
+#define SNIFF_RS485_PWR_ON() \
+    HAL_GPIO_WritePin(SNIFF_RS485_PWR_PORT, SNIFF_RS485_PWR_PIN, GPIO_PIN_SET)
+#define SNIFF_RS485_PWR_OFF() \
+    HAL_GPIO_WritePin(SNIFF_RS485_PWR_PORT, SNIFF_RS485_PWR_PIN, GPIO_PIN_RESET)
 
 /* I2C EXTI sniffer */
 #define SNIFF_I2C_SCL_PORT      GPIOB

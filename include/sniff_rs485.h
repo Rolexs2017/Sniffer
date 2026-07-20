@@ -14,6 +14,14 @@ extern "C" {
 
 bool sniff_rs485_init(uint32_t baud);
 void sniff_rs485_set_config(uint32_t baud, sniff_uart_format_t fmt);
+/** false — только параметры, без HAL (модуль RS485 без питания) */
+void sniff_rs485_set_hw_apply(bool on);
+void sniff_rs485_flush_rx(void);
+/** Сброс буфера кадра (без переинициализации HAL). */
+void sniff_rs485_clear_buffer(void);
+/** После power-cycle: очистить буфер, ошибки UART, переinit. */
+void sniff_rs485_bus_reset(void);
+bool sniff_rs485_apply_hw(bool tx_rx_mode);
 
 void sniff_rs485_enable(bool on);
 void sniff_rs485_poll(void);

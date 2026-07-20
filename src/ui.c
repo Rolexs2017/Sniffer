@@ -30,6 +30,7 @@
 #include "hw_test.h"
 #include "mb_decode.h"
 #include "storage_log_queue.h"
+#include "storage_owner.h"
 #include "w25q128.h"
 #include "watchdog.h"
 #include "scope.h"
@@ -595,6 +596,20 @@ static void apply_mb_settings(void)
     sniff_app_set_rs485_config(baud, s_mb_fmt_idx);
 }
 
+/** Сканер: baud как на работающем сниффере, если AUTO не залочен. */
+static void apply_mb_scan_settings(void)
+{
+    uint32_t baud;
+    if (baud_is_auto(s_mb_baud_idx) && auto_baud_locked(&s_mb_auto)) {
+        baud = auto_baud_rate(&s_mb_auto);
+    } else if (!baud_is_auto(s_mb_baud_idx)) {
+        baud = s_mb_bauds[s_mb_baud_idx];
+    } else {
+        baud = sniff_app_rs485_baud();
+    }
+    sniff_app_set_rs485_config(baud, s_mb_fmt_idx);
+}
+
 static void apply_ua_settings(void)
 {
     uint32_t baud = baud_is_auto(s_ua_baud_idx) ? auto_baud_rate(&s_ua_auto)
@@ -761,14 +776,14 @@ static void on_mb_rs485_frame(const uint8_t *data, uint16_t len)
                         : (info.dir == MB_DIR_RSP) ? "RX" : "BAD";
         char file_line[192];
         char data_hex[128];
-        uint16_t dlen = (uint16_t)(len - 4u);
+        uint16_t dlen = len;
         uint16_t max_d = (uint16_t)((sizeof(data_hex) - 1u) / 2u);
         if (dlen > max_d) {
             dlen = max_d;
         }
         data_hex[0] = 0;
         for (uint16_t i = 0; i < dlen; i++) {
-            snprintf(&data_hex[i * 2u], 3, "%02X", data[2u + i]);
+            snprintf(&data_hex[i * 2u], 3, "%02X", data[i]);
         }
 
         snprintf(file_line, sizeof(file_line),
@@ -789,17 +804,36 @@ static void on_mb_rs485_frame(const uint8_t *data, uint16_t len)
     }
 }
 
+static void mb_log_close(void)
+{
+    uint32_t t0 = HAL_GetTick();
+    while (storage_log_q_pending() && (HAL_GetTick() - t0) < 3000u) {
+        storage_log_q_poll();
+        watchdog_kick();
+    }
+    if (!storage_log_end()) {
+        storage_log_q_reset_error();
+        if (storage_owner_current() == STORAGE_OWNER_LOGGING) {
+            storage_owner_release(STORAGE_OWNER_LOGGING);
+        }
+        set_status("log sync err");
+        return;
+    }
+    storage_log_q_reset_error();
+}
+
 static void mb_sniff_stop(void)
 {
     if (!s_mb_running) {
         sniff_rs485_set_frame_hook(NULL);
-        (void)storage_log_end();
+        mb_log_close();
         return;
     }
     s_mb_running = 0;
     s_mb_paused = 0;
     sniff_rs485_set_frame_hook(NULL);
-    (void)storage_log_end();
+    mb_log_close();
+    sniff_app_rs485_pwr_unhold();
     sniff_app_set_channels(0);
     update_mb_labels();
     if (s_screen == UI_SCAN_MB_MAP) {
@@ -810,16 +844,24 @@ static void mb_sniff_stop(void)
 
 static void mb_sniff_start(void)
 {
+    char p[56];
+
     settings_apply();
     if (baud_is_auto(s_mb_baud_idx)) {
-        auto_baud_begin(&s_mb_auto, s_mb_bauds, (uint8_t)MB_BAUD_COUNT, 700u, 3u);
+        auto_baud_begin(&s_mb_auto, s_mb_bauds, (uint8_t)MB_BAUD_COUNT, 700u, 1u);
         s_mb_auto.since_ms = HAL_GetTick();
     }
+    if (usb_msc_is_active()) {
+        set_status("сначала выйди из USB");
+        return;
+    }
+    sniff_ui_stop_all();
+    sniff_app_rs485_pwr_hold();
     apply_mb_settings();
     mb_rtu_reset();
     update_mb_labels();
+
     {
-        char p[56];
         cap_filter_t *f = cap_filter();
         if (f->mb_use && f->mode == CAP_FILT_MATCH) {
             snprintf(p, sizeof(p), "%s %s filt=%u", s_mb_baud_lbl, s_mb_fmt_lbl,
@@ -827,11 +869,6 @@ static void mb_sniff_start(void)
         } else {
             snprintf(p, sizeof(p), "%s %s", s_mb_baud_lbl, s_mb_fmt_lbl);
         }
-        if (usb_msc_is_active()) {
-            set_status("сначала выйди из USB");
-            return;
-        }
-        sniff_ui_stop_all();
         {
             char logn[13];
             log_name_active(logn, "MB");
@@ -846,6 +883,8 @@ static void mb_sniff_start(void)
         }
     }
     sniff_app_set_channels(SNIFF_CH_RS485);
+    sniff_rs485_bus_reset();
+    sniff_app_uart_restart();
     sniff_rs485_set_frame_hook(on_mb_rs485_frame);
     s_mb_running = 1;
     s_mb_paused = 0;
@@ -2671,7 +2710,8 @@ static void settings_persist(void)
 static void settings_apply(void)
 {
     sniff_usart_set_idle_ms(s_settings.uart_idle_ms);
-    sniff_rs485_set_idle_ms(s_settings.uart_idle_ms);
+    /* Modbus RTU: пауза T3.5 от baud, не фиксированный Idle из настроек */
+    sniff_rs485_set_idle_ms(0);
     usb_msc_set_readonly(s_settings.usb_readonly != 0u);
     {
         cap_trigger_cfg_t *tr = cap_trigger_cfg();
@@ -3715,12 +3755,17 @@ static void do_scan_i2c(void)
 static void do_scan_modbus(void)
 {
     led_blink(1);
-    apply_mb_settings();
+    if (usb_msc_is_active()) {
+        set_status("сначала выйди из USB");
+        return;
+    }
+    sniff_ui_stop_all();
+    apply_mb_scan_settings();
     draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
     set_status("Скан Modbus...");
 
     s_scan_found_n = 0;
-    if (scan_modbus_run(s_settings.mb_scan_from, s_settings.mb_scan_to, 50,
+    if (scan_modbus_run(s_settings.mb_scan_from, s_settings.mb_scan_to, 150,
                         s_scan_found, &s_scan_found_n, (uint8_t)SCAN_DEV_MAX)) {
         snprintf(s_result, sizeof(s_result), "n=%u", (unsigned)s_scan_found_n);
         sniff_app_uart_restart();
@@ -3876,8 +3921,8 @@ static void cycle_mb_baud(void)
     if (s_screen == UI_SCAN_MB) {
         /* сканер без AUTO — откат */
         if (baud_is_auto(s_mb_baud_idx)) {
-            s_mb_baud_idx = baud_index_of(SNIFF_RS485_BAUD);
-            apply_mb_settings();
+            s_mb_baud_idx = baud_index_of(sniff_app_rs485_baud());
+            apply_mb_scan_settings();
             update_mb_labels();
         }
         draw_mb_setting_btn(&s_mb_baud, s_mb_baud_lbl, COLOR_BLUE);
@@ -4764,7 +4809,7 @@ void ui_poll(void)
 
     /* Авто baud: смена скорости пока не lock */
     if (s_mb_running && baud_is_auto(s_mb_baud_idx) && !auto_baud_locked(&s_mb_auto)) {
-        if (auto_baud_poll(&s_mb_auto, now)) {
+        if (auto_baud_poll(&s_mb_auto, now) && s_mb_frame_count == 0u) {
             apply_mb_settings();
             update_mb_labels();
         }

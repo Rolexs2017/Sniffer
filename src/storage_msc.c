@@ -12,7 +12,9 @@ static int32_t s_cached_erase = -1;
 static uint8_t s_dirty;
 
 /* Раздел начинается с LBA 64 — привычно для Windows */
-#define PART_START_LBA   64u
+#define PART_START_LBA       64u
+/* FAT16: >= 4085 кластеров; при spc=8 на W25Q128 получается ~4078 → Windows ломается */
+#define FAT16_MIN_CLUSTERS   4085u
 
 uint32_t storage_msc_block_count(void)
 {
@@ -292,7 +294,7 @@ static bool write_fat16_volume(uint32_t boot_lba, uint32_t vol_sectors)
     const uint16_t reserved = 1;
     const uint8_t  num_fats = 2;
     const uint16_t root_ent = 512;
-    const uint16_t spc = 8; /* 4 KB cluster = erase page */
+    const uint16_t spc = 4; /* 2 KB cluster — иначе <4085 кластеров (невалидный FAT16) */
     const uint16_t root_sec = (uint16_t)((root_ent * 32u + 511u) / 512u);
 
     uint16_t fat_sec = 32;
@@ -419,6 +421,51 @@ static uint32_t get_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t fat16_cluster_count_from_bpb(uint32_t boot_lba)
+{
+    uint8_t b[STORAGE_MSC_BLOCK_SIZE];
+
+    if (!storage_msc_read(boot_lba, b, 1) || b[510] != 0x55 || b[511] != 0xAA) {
+        return 0;
+    }
+    if (!(b[54] == 'F' && b[55] == 'A' && b[56] == 'T')) {
+        return 0;
+    }
+    if (get_u16(&b[11]) != 512 || b[13] == 0 || b[16] == 0) {
+        return 0;
+    }
+    uint16_t fat_sec = get_u16(&b[22]);
+    if (fat_sec == 0) {
+        return 0;
+    }
+    uint32_t vol = get_u16(&b[19]) ? get_u16(&b[19]) : get_u32(&b[32]);
+    uint16_t root_ent = get_u16(&b[17]);
+    uint16_t reserved = get_u16(&b[14]);
+    uint8_t nfats = b[16];
+    uint8_t spc = b[13];
+    uint32_t root_sec = ((uint32_t)root_ent * 32u + 511u) / 512u;
+    uint32_t data_start = (uint32_t)reserved + (uint32_t)nfats * fat_sec + root_sec;
+
+    if (data_start >= vol) {
+        return 0;
+    }
+    return (vol - data_start) / spc;
+}
+
+bool storage_msc_fat16_windows_ok(void)
+{
+    uint8_t m[STORAGE_MSC_BLOCK_SIZE];
+
+    if (!mbr_looks_valid() || !storage_msc_read(0, m, 1)) {
+        return false;
+    }
+    uint32_t boot = get_u32(&m[454]);
+    if (boot == 0) {
+        boot = PART_START_LBA;
+    }
+    return fat16_cluster_count_from_bpb(boot) >= FAT16_MIN_CLUSTERS;
 }
 
 bool storage_msc_get_space(storage_msc_space_t *out)

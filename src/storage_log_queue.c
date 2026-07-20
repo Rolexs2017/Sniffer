@@ -104,9 +104,12 @@ bool storage_log_q_flush(void)
 
 void storage_log_q_reset_error(void)
 {
-    if (s_head == s_tail) {
-        s_write_failed = 0;
-    }
+    s_write_failed = 0;
+}
+
+bool storage_log_q_pending(void)
+{
+    return s_tail != s_head;
 }
 
 uint32_t storage_log_q_dropped(void)
