@@ -32,10 +32,10 @@ _NAME_MAP = {
     "OBDMAP.SNF": Protocol.OBD,
     "OBDMAP2.TXT": Protocol.OBD,
     "OBDMAP2.SNF": Protocol.OBD,
-    "CANMAP.TXT": Protocol.CAN,
-    "CANMAP.SNF": Protocol.CAN,
-    "CANMAP2.TXT": Protocol.CAN,
-    "CANMAP2.SNF": Protocol.CAN,
+    "CANMAP.TXT": Protocol.MAP_CAN,
+    "CANMAP.SNF": Protocol.MAP_CAN,
+    "CANMAP2.TXT": Protocol.MAP_CAN,
+    "CANMAP2.SNF": Protocol.MAP_CAN,
     "ODBMAP.TXT": Protocol.OBD,
     "ODBMAP.SNF": Protocol.OBD,
     "ODBMAP2.TXT": Protocol.OBD,
@@ -109,10 +109,10 @@ def detect_from_text(text: str) -> Protocol | None:
             if key == "I2C":
                 return Protocol.MAP_I2C
             if key == "CAN":
-                return Protocol.CAN
+                return Protocol.MAP_CAN
         # эвристики по строкам кадров
         if re.match(r"^ID\s+0x", s, re.I) and "ext=" in s.lower():
-            return Protocol.CAN
+            return Protocol.MAP_CAN
         if re.match(r"^(RX|TX)\s+\(id-0x", s, re.I):
             if "svc-" in s.lower() or "pid-" in s.lower():
                 return Protocol.OBD

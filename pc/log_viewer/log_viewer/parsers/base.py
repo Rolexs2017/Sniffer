@@ -14,6 +14,7 @@ class Protocol(str, Enum):
     OBD = "OBD"
     MAP_MB = "MBMAP"
     MAP_I2C = "I2CMAP"
+    MAP_CAN = "CANMAP"
     UNKNOWN = "Неизвестно"
 
 

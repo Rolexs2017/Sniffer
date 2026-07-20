@@ -33,7 +33,7 @@ def decode_record(
             pid=str(rec.fields.get("pid", "")),
             fields=rec.fields,
         ))
-    elif protocol == Protocol.CAN and rec.kind == "frame":
+    elif protocol in (Protocol.CAN, Protocol.MAP_CAN) and rec.kind == "frame":
         try:
             fid = int(str(rec.fields.get("id", "0")), 0)
         except ValueError:

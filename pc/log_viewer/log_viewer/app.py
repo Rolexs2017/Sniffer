@@ -4,8 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSettings, QUrl
-from PySide6.QtGui import QAction, QKeySequence, QDragEnterEvent, QDropEvent
+from PySide6.QtCore import Qt, QSettings
+from PySide6.QtGui import QAction, QKeySequence, QDragEnterEvent, QDropEvent, QColor
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QStyle,
     QMenu,
+    QPushButton,
 )
 
 from . import __version__
@@ -37,7 +38,28 @@ from .decoders.can_dbc import DbcDatabase, load_dbc
 from .widgets.filter_bar import FilterBar
 from .widgets.detail_panel import DetailPanel
 from .widgets.selectable_delegate import SelectableCellDelegate
-from .file_browser import list_sniffer_logs
+from .file_browser import list_sniffer_logs, find_sniffer_volumes, format_size
+from .can_stats import build_can_stats
+from .id_filter import record_can_id
+from .widgets.can_stats_dialog import CanStatsDialog
+
+_MAP_PROTOCOLS = frozenset({Protocol.MAP_MB, Protocol.MAP_I2C, Protocol.MAP_CAN})
+_CAN_LIKE = frozenset({Protocol.CAN, Protocol.MAP_CAN, Protocol.OBD})
+
+
+def default_dbc_dir() -> Path:
+    """Каталог pc/dbc рядом с приложением."""
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[2] / "dbc",          # …/pc/log_viewer/log_viewer → pc/dbc
+        here.parents[1].parent / "dbc",   # запасной
+        Path.cwd() / "dbc",
+        Path.cwd().parent / "dbc",
+    ]
+    for c in candidates:
+        if c.is_dir():
+            return c
+    return candidates[0]
 
 
 class MainWindow(QMainWindow):
@@ -70,17 +92,25 @@ class MainWindow(QMainWindow):
                 self._dbc = load_dbc(dbc_path)
             except OSError:
                 pass
+        self.act_can_stats.setEnabled(False)
+        self.act_can_stats_tb.setEnabled(False)
 
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
         root = QHBoxLayout(central)
 
+        left = QVBoxLayout()
         self.file_list = QListWidget()
-        self.file_list.setMaximumWidth(180)
-        self.file_list.setToolTip("Файлы логов в папке")
-        self.file_list.itemDoubleClicked.connect(self._on_file_list_open)
-        root.addWidget(self.file_list)
+        self.file_list.setMaximumWidth(200)
+        self.file_list.setToolTip("Файлы логов в папке (клик — открыть)")
+        self.file_list.itemClicked.connect(self._on_file_list_open)
+        left.addWidget(self.file_list, stretch=1)
+        refresh_folder = QPushButton("Обновить список")
+        refresh_folder.setToolTip("Пересканировать папку")
+        refresh_folder.clicked.connect(self.refresh_folder)
+        left.addWidget(refresh_folder)
+        root.addLayout(left)
 
         right = QVBoxLayout()
         root.addLayout(right, stretch=1)
@@ -93,14 +123,12 @@ class MainWindow(QMainWindow):
         right.addWidget(self.filter_bar)
 
         nav = QHBoxLayout()
-        nav.addWidget(QLabel("Сессия / метка:"))
+        self.nav_label = QLabel("Сессия / метка:")
+        nav.addWidget(self.nav_label)
         self.session_combo = QComboBox()
         self.session_combo.setMinimumWidth(280)
         self.session_combo.activated.connect(self._goto_marker_combo)
         nav.addWidget(self.session_combo, stretch=1)
-        self.btn_prev = QAction("⟵ сессия", self)
-        self.btn_next = QAction("сессия ⟶", self)
-        # buttons via toolbar later; also add small labels
         right.addLayout(nav)
 
         splitter = QSplitter(Qt.Vertical)
@@ -152,6 +180,16 @@ class MainWindow(QMainWindow):
         act_folder.triggered.connect(self.open_folder_dialog)
         menu.addAction(act_folder)
 
+        act_vol = QAction("Открыть том SNIFFER…", self)
+        act_vol.setShortcut(QKeySequence("Ctrl+Shift+S"))
+        act_vol.triggered.connect(self.open_sniffer_volume)
+        menu.addAction(act_vol)
+
+        act_reload = QAction("Обновить", self)
+        act_reload.setShortcut(QKeySequence.Refresh)
+        act_reload.triggered.connect(self.reload_current)
+        menu.addAction(act_reload)
+
         self.recent_menu = menu.addMenu("Недавние")
         self._rebuild_recent_menu()
 
@@ -159,6 +197,8 @@ class MainWindow(QMainWindow):
         act_dbc = QAction("Загрузить DBC…", self)
         act_dbc.triggered.connect(self.load_dbc_dialog)
         menu.addAction(act_dbc)
+        self.recent_dbc_menu = menu.addMenu("Недавние DBC")
+        self._rebuild_recent_dbc_menu()
         act_dbc_clear = QAction("Сбросить DBC", self)
         act_dbc_clear.triggered.connect(self.clear_dbc)
         menu.addAction(act_dbc_clear)
@@ -175,33 +215,6 @@ class MainWindow(QMainWindow):
         act_quit.triggered.connect(self.close)
         menu.addAction(act_quit)
 
-        nav_menu = self.menuBar().addMenu("Навигация")
-        act_pair = QAction("К паре TX↔RX", self)
-        act_pair.setShortcut(QKeySequence("Ctrl+P"))
-        act_pair.triggered.connect(self.goto_pair)
-        nav_menu.addAction(act_pair)
-
-        help_menu = self.menuBar().addMenu("Справка")
-        act_about = QAction("О программе", self)
-        act_about.triggered.connect(self._about)
-        help_menu.addAction(act_about)
-
-        # shortcuts for session nav
-        act_prev = QAction(self)
-        act_prev.setShortcut(QKeySequence("Shift+F3"))
-        act_prev.triggered.connect(self.prev_session)
-        self.addAction(act_prev)
-
-        act_next = QAction(self)
-        act_next.setShortcut(QKeySequence("F3"))
-        act_next.triggered.connect(self.next_session)
-        self.addAction(act_next)
-
-        act_find = QAction(self)
-        act_find.setShortcut(QKeySequence.Find)
-        act_find.triggered.connect(self.filter_bar.focus_search)
-        self.addAction(act_find)
-
         act_copy = QAction("Копировать", self)
         act_copy.setShortcut(QKeySequence.Copy)
         act_copy.triggered.connect(self._copy_selection)
@@ -212,10 +225,42 @@ class MainWindow(QMainWindow):
         act_to_search.triggered.connect(self._selection_to_search)
         self.addAction(act_to_search)
 
+        act_find = QAction("Найти", self)
+        act_find.setShortcut(QKeySequence.Find)
+        act_find.triggered.connect(self.filter_bar.focus_search)
+        self.addAction(act_find)
+
         edit_menu = self.menuBar().addMenu("Правка")
         edit_menu.addAction(act_copy)
         edit_menu.addAction(act_to_search)
         edit_menu.addAction(act_find)
+
+        nav_menu = self.menuBar().addMenu("Навигация")
+        self.act_pair = QAction("К паре TX↔RX", self)
+        self.act_pair.setShortcut(QKeySequence("Ctrl+P"))
+        self.act_pair.triggered.connect(self.goto_pair)
+        nav_menu.addAction(self.act_pair)
+
+        analysis = self.menuBar().addMenu("Анализ")
+        self.act_can_stats = QAction("Статистика CAN…", self)
+        self.act_can_stats.setShortcut(QKeySequence("Ctrl+I"))
+        self.act_can_stats.triggered.connect(self.show_can_stats)
+        analysis.addAction(self.act_can_stats)
+
+        help_menu = self.menuBar().addMenu("Справка")
+        act_about = QAction("О программе", self)
+        act_about.triggered.connect(self._about)
+        help_menu.addAction(act_about)
+
+        act_prev = QAction(self)
+        act_prev.setShortcut(QKeySequence("Shift+F3"))
+        act_prev.triggered.connect(self.prev_session)
+        self.addAction(act_prev)
+
+        act_next = QAction(self)
+        act_next.setShortcut(QKeySequence("F3"))
+        act_next.triggered.connect(self.next_session)
+        self.addAction(act_next)
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("Главная")
@@ -230,19 +275,34 @@ class MainWindow(QMainWindow):
         folder_act = QAction(style.standardIcon(QStyle.SP_DirOpenIcon), "Папка", self)
         folder_act.triggered.connect(self.open_folder_dialog)
         tb.addAction(folder_act)
+
+        vol_act = QAction("SNIFFER", self)
+        vol_act.setToolTip("Найти и открыть том SNIFFER")
+        vol_act.triggered.connect(self.open_sniffer_volume)
+        tb.addAction(vol_act)
+
+        reload_act = QAction(style.standardIcon(QStyle.SP_BrowserReload), "Обновить", self)
+        reload_act.setToolTip("Перечитать текущий файл (F5)")
+        reload_act.triggered.connect(self.reload_current)
+        tb.addAction(reload_act)
         tb.addSeparator()
 
-        prev = QAction("⟵ сессия", self)
-        prev.triggered.connect(self.prev_session)
-        tb.addAction(prev)
-        nxt = QAction("сессия ⟶", self)
-        nxt.triggered.connect(self.next_session)
-        tb.addAction(nxt)
+        self.act_prev_sess = QAction("⟵ сессия", self)
+        self.act_prev_sess.triggered.connect(self.prev_session)
+        tb.addAction(self.act_prev_sess)
+        self.act_next_sess = QAction("сессия ⟶", self)
+        self.act_next_sess.triggered.connect(self.next_session)
+        tb.addAction(self.act_next_sess)
 
-        pair = QAction("↔ пара", self)
-        pair.setToolTip("Перейти к парному кадру (Ctrl+P)")
-        pair.triggered.connect(self.goto_pair)
-        tb.addAction(pair)
+        self.act_pair_tb = QAction("↔ пара", self)
+        self.act_pair_tb.setToolTip("Перейти к парному кадру (Ctrl+P)")
+        self.act_pair_tb.triggered.connect(self.goto_pair)
+        tb.addAction(self.act_pair_tb)
+
+        self.act_can_stats_tb = QAction("CAN ID", self)
+        self.act_can_stats_tb.setToolTip("Статистика идентификаторов (Ctrl+I)")
+        self.act_can_stats_tb.triggered.connect(self.show_can_stats)
+        tb.addAction(self.act_can_stats_tb)
 
         tb.addSeparator()
         self.path_label = QLabel("  файл не открыт  ")
@@ -254,33 +314,57 @@ class MainWindow(QMainWindow):
             "О программе",
             f"<b>Анализатор логов Sniffer</b> {__version__}<br>"
             "Python + PySide6 (Qt6)<br><br>"
-            "Просмотр CAN / Modbus / UART / I2C / OBD и карт регистров.<br>"
+            "Просмотр CAN / Modbus / UART / I2C / OBD и карт (MB/I2C/CANMAP).<br>"
             "Декодеры: Modbus PDU, OBD PID, CAN DBC.<br>"
             "Связка TX↔RX для Modbus и OBD. Поддержка .SNF.",
         )
 
     def load_dbc_dialog(self) -> None:
-        start = self._settings.value("dbc_path", str(Path.cwd()))
+        dbc_dir = default_dbc_dir()
+        last = self._settings.value("dbc_path", "")
+        if isinstance(last, str) and last and Path(last).is_file():
+            start = last
+        elif dbc_dir.is_dir():
+            start = str(dbc_dir)
+        else:
+            start = str(Path.cwd())
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Загрузить DBC",
-            str(start),
+            start,
             "DBC (*.dbc);;Все файлы (*.*)",
         )
         if not path:
             return
+        self._apply_dbc(Path(path))
+
+    def _apply_dbc(self, path: Path) -> None:
         try:
             self._dbc = load_dbc(path)
         except OSError as e:
             QMessageBox.critical(self, "DBC", str(e))
             return
-        self._settings.setValue("dbc_path", path)
+        self._settings.setValue("dbc_path", str(path.resolve()))
+        self._add_recent_dbc(path)
         n = len(self._dbc.messages)
-        self.statusBar().showMessage(f"DBC: {Path(path).name} — сообщений: {n}")
+        hint = self._dbc_match_hint()
+        msg = f"DBC: {path.name} — сообщений: {n}"
+        if hint:
+            msg = f"{msg}  |  {hint}"
+        self.statusBar().showMessage(msg)
+        if hint and hint.startswith("нет совпадений"):
+            QMessageBox.information(
+                self,
+                "DBC",
+                f"Загружен {path.name} ({n} сообщений).\n\n"
+                f"{hint.capitalize()}.\n"
+                "Выберите другой DBC под эту шину или проверьте ID в логе.",
+            )
         if self._result:
             self.detail.set_context(self._result.protocol, self._dbc)
             self._refresh_decode_column()
             self._on_selection()
+            self._refresh_info_label()
 
     def clear_dbc(self) -> None:
         self._dbc = None
@@ -290,6 +374,82 @@ class MainWindow(QMainWindow):
             self.detail.set_context(self._result.protocol, None)
             self._refresh_decode_column()
             self._on_selection()
+            self._refresh_info_label()
+
+    def _dbc_match_hint(self) -> str:
+        if not self._dbc or not self._result:
+            return ""
+        if self._result.protocol not in _CAN_LIKE:
+            return ""
+        log_ids: set[int] = set()
+        for rec in self._result.records:
+            if rec.kind != "frame":
+                continue
+            cid = record_can_id(rec.fields)
+            if cid is not None:
+                log_ids.add(cid & 0x1FFFFFFF)
+        if not log_ids:
+            return ""
+        matched = sum(1 for i in log_ids if self._dbc.get(i) is not None)
+        if matched == 0:
+            return f"нет совпадений ID (0/{len(log_ids)})"
+        return f"совпало ID: {matched}/{len(log_ids)}"
+
+    def _rebuild_recent_dbc_menu(self) -> None:
+        self.recent_dbc_menu.clear()
+        recent = self._settings.value("recent_dbc", [])
+        if not isinstance(recent, list):
+            recent = []
+        if not recent:
+            act = QAction("(пусто)", self)
+            act.setEnabled(False)
+            self.recent_dbc_menu.addAction(act)
+            browse = QAction(f"Открыть папку {default_dbc_dir().name}…", self)
+            browse.triggered.connect(self.load_dbc_dialog)
+            self.recent_dbc_menu.addAction(browse)
+            return
+        for p in recent[:10]:
+            act = QAction(p, self)
+            act.triggered.connect(lambda checked=False, path=p: self._apply_dbc(Path(path)))
+            self.recent_dbc_menu.addAction(act)
+        self.recent_dbc_menu.addSeparator()
+        browse = QAction("Выбрать файл…", self)
+        browse.triggered.connect(self.load_dbc_dialog)
+        self.recent_dbc_menu.addAction(browse)
+
+    def _add_recent_dbc(self, path: Path) -> None:
+        recent = self._settings.value("recent_dbc", [])
+        if not isinstance(recent, list):
+            recent = []
+        s = str(path.resolve())
+        recent = [x for x in recent if x != s]
+        recent.insert(0, s)
+        self._settings.setValue("recent_dbc", recent[:12])
+        self._rebuild_recent_dbc_menu()
+
+    def show_can_stats(self) -> None:
+        if not self._result or self._result.protocol not in _CAN_LIKE:
+            QMessageBox.information(
+                self,
+                "Статистика CAN",
+                "Откройте лог CAN, CANMAP или OBD.",
+            )
+            return
+        names: dict[int, str] = {}
+        if self._dbc:
+            for fid, msg in self._dbc.messages.items():
+                names[fid & 0x1FFFFFFF] = msg.name
+        stats = build_can_stats(self._result, dbc_names=names)
+        if stats is None or not stats.rows:
+            QMessageBox.information(self, "Статистика CAN", "В логе нет кадров с ID.")
+            return
+        dlg = CanStatsDialog(stats, self)
+        dlg.filterIdRequested.connect(self._apply_id_filter_text)
+        dlg.exec()
+
+    def _apply_id_filter_text(self, text: str) -> None:
+        self.filter_bar.set_id_text(text)
+        self.statusBar().showMessage(f"Фильтр ID: {text}")
 
     def goto_pair(self) -> None:
         row = self._current_source_row()
@@ -375,29 +535,79 @@ class MainWindow(QMainWindow):
         if path:
             self.load_folder(Path(path))
 
-    def load_folder(self, folder: Path) -> None:
+    def open_sniffer_volume(self) -> None:
+        vols = find_sniffer_volumes()
+        if not vols:
+            QMessageBox.information(
+                self,
+                "Том SNIFFER",
+                "Том не найден.\nПодключите устройство по USB (MSC) "
+                "или откройте папку вручную.",
+            )
+            return
+        if len(vols) == 1:
+            self.load_folder(vols[0])
+            return
+        # несколько томов — выбор через диалог папки, стартуя с первого
+        path = QFileDialog.getExistingDirectory(
+            self,
+            "Выберите том SNIFFER",
+            str(vols[0]),
+        )
+        if path:
+            self.load_folder(Path(path))
+
+    def load_folder(self, folder: Path, *, keep_file: bool = False) -> None:
         folder = folder.resolve()
         if not folder.is_dir():
             QMessageBox.warning(self, "Ошибка", f"Не папка:\n{folder}")
             return
         self._folder = folder
+        prev = self._path
         self.file_list.clear()
         found = list_sniffer_logs(folder)
         for p in found:
-            item = QListWidgetItem(p.name)
+            item = QListWidgetItem(f"{p.name}  ·  {format_size(p.stat().st_size)}")
             item.setData(Qt.UserRole, str(p))
-            size = p.stat().st_size
-            item.setToolTip(f"{p}\n{size} байт")
+            item.setToolTip(f"{p}\n{p.stat().st_size} байт")
             self.file_list.addItem(item)
         self.statusBar().showMessage(f"Папка: {folder} — файлов: {len(found)}")
+        if keep_file and prev and any(p == prev for p in found):
+            self._highlight_file_list(prev)
+            return
         if found:
             self.file_list.setCurrentRow(0)
             self.load_path(found[0])
+
+    def refresh_folder(self) -> None:
+        if self._folder and self._folder.is_dir():
+            self.load_folder(self._folder, keep_file=True)
+        else:
+            self.statusBar().showMessage("Папка не открыта")
+
+    def _highlight_file_list(self, path: Path) -> None:
+        target = str(path.resolve())
+        for i in range(self.file_list.count()):
+            item = self.file_list.item(i)
+            p = item.data(Qt.UserRole)
+            selected = p == target
+            item.setSelected(selected)
+            if selected:
+                self.file_list.setCurrentRow(i)
+                item.setBackground(QColor(220, 235, 255))
+            else:
+                item.setBackground(QColor())
 
     def _on_file_list_open(self, item: QListWidgetItem) -> None:
         path = item.data(Qt.UserRole)
         if path:
             self.load_path(Path(path))
+
+    def reload_current(self) -> None:
+        if not self._path:
+            self.statusBar().showMessage("Нет открытого файла")
+            return
+        self.load_path(self._path)
 
     def load_path(self, path: Path) -> None:
         path = path.resolve()
@@ -410,15 +620,37 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as e:
             QMessageBox.critical(self, "Ошибка чтения", str(e))
             return
+
         self._path = path
         self._plain_text = text
         self._result = result
+        self._folder = path.parent
         self._model.set_result(result)
         self.detail.set_context(result.protocol, self._dbc)
         self._refresh_decode_column()
         self._fill_markers(result)
+        self._apply_protocol_chrome(result.protocol)
         self.path_label.setText(f"  {path.name}  ")
         self.setWindowTitle(f"{path.name} — Анализатор логов Sniffer")
+        self._refresh_info_label()
+        hint = self._dbc_match_hint()
+        status = f"Загружено: {path}"
+        if hint:
+            status = f"{status}  |  DBC: {hint}"
+            if hint.startswith("нет совпадений"):
+                status = f"{status} — смените DBC"
+        self.statusBar().showMessage(status)
+        self._add_recent(path)
+        self._highlight_file_list(path)
+        self.table.resizeColumnsToContents()
+        if self._proxy.rowCount() > 0:
+            self.table.selectRow(0)
+
+    def _refresh_info_label(self) -> None:
+        if not self._result:
+            self.info_label.setText("")
+            return
+        result = self._result
         proto = result.protocol.value
         n = result.frame_count
         total = len(result.records)
@@ -426,16 +658,29 @@ class MainWindow(QMainWindow):
         hdr = result.session_header or "—"
         dbc_note = ""
         if self._dbc:
+            match = self._dbc_match_hint()
             dbc_note = f"  |  DBC: {Path(self._dbc.path).name}"
+            if match:
+                dbc_note += f" ({match})"
+        pair_note = "" if result.protocol in _MAP_PROTOCOLS else f"  |  пар TX↔RX: {paired}"
         self.info_label.setText(
-            f"Протокол: <b>{proto}</b>  |  кадров: {n}  |  пар TX↔RX: {paired}  "
-            f"|  строк: {total}  |  {hdr}{dbc_note}"
+            f"Протокол: <b>{proto}</b>  |  кадров: {n}{pair_note}"
+            f"  |  строк: {total}  |  {hdr}{dbc_note}"
         )
-        self.statusBar().showMessage(f"Загружено: {path}")
-        self._add_recent(path)
-        self.table.resizeColumnsToContents()
-        if self._proxy.rowCount() > 0:
-            self.table.selectRow(0)
+
+    def _apply_protocol_chrome(self, protocol: Protocol) -> None:
+        is_map = protocol in _MAP_PROTOCOLS
+        can_like = protocol in _CAN_LIKE
+        self.filter_bar.set_protocol_chrome(protocol)
+        self.nav_label.setText("Маркер / MAP:" if is_map else "Сессия / метка:")
+        self.act_pair.setVisible(not is_map)
+        self.act_pair_tb.setVisible(not is_map)
+        self.act_can_stats.setEnabled(can_like)
+        self.act_can_stats_tb.setEnabled(can_like)
+        label = "⟵ маркер" if is_map else "⟵ сессия"
+        label_n = "маркер ⟶" if is_map else "сессия ⟶"
+        self.act_prev_sess.setText(label)
+        self.act_next_sess.setText(label_n)
 
     def export_dialog(self) -> None:
         if not self._result or not self._path:

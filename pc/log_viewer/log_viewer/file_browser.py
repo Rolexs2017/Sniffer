@@ -1,6 +1,8 @@
 """Скан папки тома SNIFFER и известные имена логов."""
 from __future__ import annotations
 
+import string
+import sys
 from pathlib import Path
 
 KNOWN_NAMES = (
@@ -54,3 +56,74 @@ def list_sniffer_logs(folder: Path) -> list[Path]:
         if stem in _KNOWN_STEMS or stem.startswith(_LEGACY_PREFIXES):
             found.append(p)
     return found
+
+
+def _volume_label(root: Path) -> str:
+    """Метка тома Windows (пусто на других ОС / при ошибке)."""
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        GetVolumeInformationW = ctypes.windll.kernel32.GetVolumeInformationW
+        label = ctypes.create_unicode_buffer(261)
+        serial = wintypes.DWORD()
+        max_comp = wintypes.DWORD()
+        flags = wintypes.DWORD()
+        fs_name = ctypes.create_unicode_buffer(261)
+        drive = str(root)
+        if not drive.endswith("\\"):
+            drive += "\\"
+        ok = GetVolumeInformationW(
+            drive,
+            label,
+            261,
+            ctypes.byref(serial),
+            ctypes.byref(max_comp),
+            ctypes.byref(flags),
+            fs_name,
+            261,
+        )
+        return label.value if ok else ""
+    except (OSError, AttributeError, ValueError, TypeError):
+        return ""
+
+
+def find_sniffer_volumes() -> list[Path]:
+    """Найти смонтированные тома с логами Sniffer (или меткой SNIFFER)."""
+    roots: list[Path] = []
+    if sys.platform == "win32":
+        candidates = [Path(f"{letter}:/") for letter in string.ascii_uppercase]
+    else:
+        candidates = [Path("/media"), Path("/mnt"), Path("/Volumes")]
+        extra: list[Path] = []
+        for base in candidates:
+            if base.is_dir():
+                extra.extend(p for p in base.iterdir() if p.is_dir())
+        candidates = extra
+
+    seen: set[Path] = set()
+    for root in candidates:
+        try:
+            if not root.exists() or not root.is_dir():
+                continue
+            resolved = root.resolve()
+        except OSError:
+            continue
+        if resolved in seen:
+            continue
+        label = _volume_label(root).upper()
+        has_logs = bool(list_sniffer_logs(root))
+        if has_logs or label == "SNIFFER":
+            seen.add(resolved)
+            roots.append(resolved)
+    return roots
+
+
+def format_size(n: int) -> str:
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"

@@ -67,6 +67,16 @@ COLUMNS: dict[Protocol, list[tuple[str, str]]] = {
         ("data", "Hex"),
         ("ascii", "ASCII"),
     ],
+    Protocol.MAP_CAN: [
+        ("line", "№"),
+        ("id", "ID"),
+        ("ext", "EXT"),
+        ("rtr", "RTR"),
+        ("n", "n"),
+        ("dlc", "DLC"),
+        ("data", "Данные"),
+        ("decode", "Декод"),
+    ],
     Protocol.UNKNOWN: [
         ("line", "№"),
         ("raw", "Строка"),
@@ -319,6 +329,7 @@ class LogFilterProxy(QSortFilterProxyModel):
         self._text = ""
         self._dir = "all"
         self._id = ""
+        self._id_filter = None  # IdFilter | None
         self._errors_only = False
         self.setFilterCaseSensitivity(Qt.CaseInsensitive)
 
@@ -331,7 +342,10 @@ class LogFilterProxy(QSortFilterProxyModel):
         self.invalidateFilter()
 
     def set_id_filter(self, text: str) -> None:
-        self._id = text.strip().lower().replace("0x", "")
+        from .id_filter import parse_id_filter
+
+        self._id = text.strip()
+        self._id_filter = parse_id_filter(self._id)
         self.invalidateFilter()
 
     def set_errors_only(self, on: bool) -> None:
@@ -339,6 +353,8 @@ class LogFilterProxy(QSortFilterProxyModel):
         self.invalidateFilter()
 
     def filterAcceptsRow(self, source_row: int, source_parent: QModelIndex) -> bool:
+        from .id_filter import record_can_id
+
         model = self.sourceModel()
         if not isinstance(model, LogTableModel):
             return True
@@ -357,10 +373,16 @@ class LogFilterProxy(QSortFilterProxyModel):
             if rec.direction.upper() != self._dir.upper():
                 if not (self._dir.upper() == "RX" and rec.direction.upper() == "BAD"):
                     return False
-        if self._id:
+        if self._id_filter is not None and self._id_filter.active:
+            cid = record_can_id(rec.fields)
+            if cid is None or not self._id_filter.matches(cid):
+                return False
+        elif self._id:
+            # fallback: подстрока (Modbus addr и т.п. без hex-ID)
             blob = " ".join(str(v) for v in rec.fields.values()).lower()
             blob += " " + rec.payload_hex.lower()
-            if self._id not in blob.replace("0x", ""):
+            needle = self._id.lower().replace("0x", "")
+            if needle and needle not in blob.replace("0x", ""):
                 return False
         if self._text and self._text not in rec.search_blob():
             return False

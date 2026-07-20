@@ -7,7 +7,7 @@ from .base import ParseResult, Protocol
 from .can import parse_can
 from .detect import detect_protocol
 from .i2c import parse_i2c
-from .map_regs import parse_map_i2c, parse_map_mb
+from .map_regs import parse_map_can, parse_map_i2c, parse_map_mb
 from .modbus import parse_modbus
 from .obd import parse_obd
 from .uart import parse_uart
@@ -37,6 +37,7 @@ def parse_text(text: str, protocol: Protocol) -> ParseResult:
         Protocol.OBD: parse_obd,
         Protocol.MAP_MB: parse_map_mb,
         Protocol.MAP_I2C: parse_map_i2c,
+        Protocol.MAP_CAN: parse_map_can,
     }
     fn = parsers.get(protocol)
     if fn is None:
