@@ -23,12 +23,24 @@ extern "C" {
 #define SCAN_I2C_REG_WIDTH_8   8u
 #define SCAN_I2C_REG_WIDTH_16  16u
 
+/** Вызывается после проверки каждого адреса (found=true — ACK). */
+typedef void (*scan_i2c_progress_fn)(uint8_t addr7, bool found, void *ctx);
+
 /**
  * Сканирует 7-bit адреса [start..end].
  * found[] — найденные адреса, *count — число (до max_found).
  * На время скана EXTI-сниффер I2C отключается и восстанавливается.
  */
-bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, uint8_t max_found);
+bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, uint8_t max_found,
+                  scan_i2c_progress_fn prog, void *prog_ctx);
+
+typedef struct {
+    uint8_t open;
+} scan_i2c_sess_t;
+
+bool scan_i2c_sess_begin(scan_i2c_sess_t *s);
+void scan_i2c_sess_end(scan_i2c_sess_t *s);
+bool scan_i2c_sess_probe(scan_i2c_sess_t *s, uint8_t addr7);
 
 /**
  * Прочитать len байт с устройства addr7, начиная с reg_start.

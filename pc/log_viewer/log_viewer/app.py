@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from .colors import COLORS, TABLE_VIEW_STYLE
 from .model import LogTableModel, LogFilterProxy
 from .parsers import load_log_file, read_text
 from .parsers.base import ParseResult, Protocol
@@ -134,7 +135,9 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Vertical)
         self.table = QTableView()
         self.table.setModel(self._proxy)
+        self.table.setStyleSheet(TABLE_VIEW_STYLE)
         self.table.setItemDelegate(SelectableCellDelegate(self.table))
+        self.table.viewport().setMouseTracking(True)
         # строки для навигации + ячейки для копирования
         self.table.setSelectionBehavior(QAbstractItemView.SelectItems)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -474,7 +477,13 @@ class MainWindow(QMainWindow):
         for i, rec in enumerate(self._result.records):
             if rec.kind != "frame":
                 continue
-            lines = decode_record(proto, rec, dbc=self._dbc)
+            partner_rec = None
+            p = self._model.pairs.get(i)
+            if p is not None and 0 <= p < len(self._result.records):
+                partner_rec = self._result.records[p]
+            lines = decode_record(
+                proto, rec, dbc=self._dbc, partner=partner_rec,
+            )
             # краткая строка для таблицы — первая «ценная» после заголовка
             brief = ""
             for ln in lines:
@@ -483,7 +492,17 @@ class MainWindow(QMainWindow):
                     continue
                 if s.startswith("Функция:") or s.startswith("Сервис:") or s.startswith("Сообщение:"):
                     continue
-                if "значение:" in s.lower() or " = " in s or s.startswith("адрес") or s.startswith("регистр"):
+                if (
+                    "значение:" in s.lower()
+                    or "значение -" in s.lower()
+                    or " - " in s and ";" in s
+                    or " = " in s
+                    or s.startswith("адрес")
+                    or s.startswith("регистр")
+                    or s.startswith("сигнал")
+                    or s.startswith("PID")
+                    or s.startswith("сервис")
+                ):
                     brief = s.lstrip(" -")
                     break
                 if s.startswith("база PID:") or "rpm" in s.lower():
@@ -598,7 +617,7 @@ class MainWindow(QMainWindow):
             item.setSelected(selected)
             if selected:
                 self.file_list.setCurrentRow(i)
-                item.setBackground(QColor(220, 235, 255))
+                item.setBackground(COLORS.file_list_sel_bg)
             else:
                 item.setBackground(QColor())
 
@@ -864,28 +883,43 @@ class MainWindow(QMainWindow):
         if idx.isValid():
             cols = getattr(self._model, "_cols", [])
             src = self._proxy.mapToSource(idx)
-            if src.column() < len(cols) and cols[src.column()][0] == "ascii":
-                menu.addAction("ASCII ↔ RTU", self._toggle_ascii_rtu)
+            if src.column() < len(cols):
+                col_key = cols[src.column()][0]
+                if col_key == "ascii":
+                    menu.addAction("ASCII ↔ RTU", self._toggle_ascii_rtu)
+                elif col_key in ("adr", "addr", "slave"):
+                    menu.addAction("BIN ↔ HEX", self._toggle_addr_hex)
             menu.addAction("Выделить текст ячейки", lambda: self.table.edit(idx))
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _on_header_clicked(self, section: int) -> None:
         if section == self._model.ascii_column():
             self._toggle_ascii_rtu()
+        elif section == self._model.addr_column():
+            self._toggle_addr_hex()
 
     def _on_table_clicked(self, index) -> None:
         if not index.isValid():
             return
         src = self._proxy.mapToSource(index)
         cols = getattr(self._model, "_cols", [])
-        if src.column() < len(cols) and cols[src.column()][0] == "ascii":
-            self._toggle_ascii_rtu()
+        if src.column() < len(cols):
+            col_key = cols[src.column()][0]
+            if col_key == "ascii":
+                self._toggle_ascii_rtu()
+            elif col_key in ("adr", "addr", "slave"):
+                self._toggle_addr_hex()
 
     def _toggle_ascii_rtu(self) -> None:
         as_rtu = self._model.toggle_ascii_rtu()
         self.detail.set_ascii_rtu_mode(as_rtu)
         mode = "RTU" if as_rtu else "ASCII"
         self.statusBar().showMessage(f"Поле данных: {mode} (клик по ASCII/RTU — переключить)")
+
+    def _toggle_addr_hex(self) -> None:
+        as_hex = self._model.toggle_addr_hex()
+        mode = "HEX" if as_hex else "BIN"
+        self.statusBar().showMessage(f"Поле адреса: {mode} (клик по BIN/HEX — переключить)")
 
     def sync_ascii_rtu_from_detail(self, as_rtu: bool) -> None:
         if self._model.ascii_as_rtu != as_rtu:
@@ -909,14 +943,15 @@ class MainWindow(QMainWindow):
         partner = self._model.partner_of(row)
         highlight = {row}
         pair_info = ""
+        partner_rec = None
         if partner is not None and self._result:
             highlight.add(partner)
-            pref = self._result.records[partner]
+            partner_rec = self._result.records[partner]
             pair_info = (
-                f"↔ Пара: строка {pref.line_no} ({pref.direction}) — Ctrl+P чтобы перейти"
+                f"↔ Пара: строка {partner_rec.line_no} ({partner_rec.direction}) — Ctrl+P чтобы перейти"
             )
         self._model.set_pair_highlight(highlight)
-        self.detail.show_record(rec, pair_info=pair_info)
+        self.detail.show_record(rec, pair_info=pair_info, partner=partner_rec)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():

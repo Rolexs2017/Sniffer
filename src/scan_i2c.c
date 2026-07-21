@@ -60,7 +60,8 @@ static void i2c_hw_restore(void)
     sniff_i2c_enable((sniff_app_channels() & SNIFF_CH_I2C) != 0);
 }
 
-bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, uint8_t max_found)
+bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, uint8_t max_found,
+                  scan_i2c_progress_fn prog, void *prog_ctx)
 {
     if (!found || !count || max_found == 0) {
         return false;
@@ -81,10 +82,14 @@ bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, ui
     }
 
     for (uint8_t addr = start; addr <= end; addr++) {
-        if (HAL_I2C_IsDeviceReady(&hi2c_scan, (uint16_t)(addr << 1), 2, 5) == HAL_OK) {
+        bool hit = (HAL_I2C_IsDeviceReady(&hi2c_scan, (uint16_t)(addr << 1), 2, 5) == HAL_OK);
+        if (hit) {
             if (*count < max_found) {
                 found[(*count)++] = addr;
             }
+        }
+        if (prog) {
+            prog(addr, hit, prog_ctx);
         }
         if ((addr & 0x0Fu) == 0) {
             HAL_Delay(1);
@@ -94,6 +99,38 @@ bool scan_i2c_run(uint8_t start, uint8_t end, uint8_t *found, uint8_t *count, ui
 
     i2c_hw_restore();
     return true;
+}
+
+bool scan_i2c_sess_begin(scan_i2c_sess_t *s)
+{
+    if (!s) {
+        return false;
+    }
+    s->open = 0;
+    if (!i2c_hw_init()) {
+        return false;
+    }
+    s->open = 1;
+    return true;
+}
+
+void scan_i2c_sess_end(scan_i2c_sess_t *s)
+{
+    if (s && s->open) {
+        i2c_hw_restore();
+        s->open = 0;
+    }
+}
+
+bool scan_i2c_sess_probe(scan_i2c_sess_t *s, uint8_t addr7)
+{
+    if (!s || !s->open) {
+        return false;
+    }
+    if (addr7 < SCAN_I2C_ADDR_MIN || addr7 > SCAN_I2C_ADDR_MAX) {
+        return false;
+    }
+    return HAL_I2C_IsDeviceReady(&hi2c_scan, (uint16_t)(addr7 << 1), 2, 5) == HAL_OK;
 }
 
 bool scan_i2c_read_regs(uint8_t addr7, uint8_t width, uint16_t reg_start,

@@ -49,6 +49,9 @@ uint16_t scan_can_count(void);
 const scan_can_entry_t *scan_can_entries(void);
 bool scan_can_overflow(void);
 
+/** Строка «ID 7E0  OK» / «ID ---  -» для экрана сканера. */
+void scan_can_live_text(char *dst, size_t dst_sz);
+
 #ifdef __cplusplus
 }
 #endif

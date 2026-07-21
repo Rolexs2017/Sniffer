@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QMouseEvent, QAction, QKeySequence
+from PySide6.QtGui import QFont, QMouseEvent, QAction, QKeySequence, QPalette
 from PySide6.QtWidgets import QPlainTextEdit, QApplication, QMenu
 
-from ..model import format_hex_dump, hex_to_ascii, hex_to_rtu
+from ..colors import COLORS, DETAIL_PANEL_STYLE
 from ..parsers.base import LogRecord, Protocol
 from ..decoders import decode_record
 from ..decoders.can_dbc import DbcDatabase
+from ..model import format_hex_dump, hex_to_ascii, hex_to_rtu
 
 
 class DetailPanel(QPlainTextEdit):
@@ -25,6 +26,12 @@ class DetailPanel(QPlainTextEdit):
         if not font.exactMatch():
             font = QFont("Courier New", 10)
         self.setFont(font)
+        self.setStyleSheet(DETAIL_PANEL_STYLE)
+        pal = self.palette()
+        pal.setColor(QPalette.ColorRole.Base, COLORS.terminal_bg)
+        pal.setColor(QPalette.ColorRole.Text, COLORS.terminal_text)
+        pal.setColor(QPalette.ColorRole.PlaceholderText, COLORS.terminal_placeholder)
+        self.setPalette(pal)
         self.setPlaceholderText("Выберите кадр в таблице…")
         self.setMinimumHeight(140)
         self.setToolTip(
@@ -37,6 +44,7 @@ class DetailPanel(QPlainTextEdit):
         self._pair_info = ""
         self._ascii_as_rtu = False
         self._payload_line = -1
+        self._partner: LogRecord | None = None
 
         act_copy = QAction("Копировать", self)
         act_copy.setShortcut(QKeySequence.Copy)
@@ -59,16 +67,18 @@ class DetailPanel(QPlainTextEdit):
             return
         self._ascii_as_rtu = as_rtu
         if self._rec is not None:
-            self.show_record(self._rec, pair_info=self._pair_info)
+            self.show_record(self._rec, pair_info=self._pair_info, partner=self._partner)
 
     def show_record(
         self,
         rec: LogRecord | None,
         *,
         pair_info: str = "",
+        partner: LogRecord | None = None,
     ) -> None:
         self._rec = rec
         self._pair_info = pair_info
+        self._partner = partner
         self._payload_line = -1
         if rec is None:
             self.clear()
@@ -90,6 +100,7 @@ class DetailPanel(QPlainTextEdit):
             rec,
             dbc=self._dbc,
             pair_info=pair_info,
+            partner=partner,
         )
         if decoded:
             lines.extend(decoded)
@@ -151,7 +162,7 @@ class DetailPanel(QPlainTextEdit):
                 text.startswith("ASCII:") or text.startswith("RTU:")
             ):
                 self._ascii_as_rtu = not self._ascii_as_rtu
-                self.show_record(self._rec, pair_info=self._pair_info)
+                self.show_record(self._rec, pair_info=self._pair_info, partner=self._partner)
                 parent = self.window()
                 if hasattr(parent, "sync_ascii_rtu_from_detail"):
                     parent.sync_ascii_rtu_from_detail(self._ascii_as_rtu)

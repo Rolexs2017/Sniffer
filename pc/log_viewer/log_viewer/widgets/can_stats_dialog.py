@@ -9,13 +9,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..can_stats import ProtocolStats, StatRow
+from ..colors import COLORS, STATS_TABLE_STYLE
 
 
 def _heat(share: float) -> QColor:
+    """Тёмный градиент — белый текст heat-бара читаем."""
     t = max(0.0, min(1.0, share ** 0.5))
-    r = int(210 - 120 * t)
-    g = int(200 + 40 * t)
-    b = int(210 - 80 * t)
+    r = int(20 + 30 * (1.0 - t))
+    g = int(35 + 100 * t)
+    b = int(25 + 20 * (1.0 - t))
     return QColor(r, g, b)
 
 
@@ -44,6 +46,7 @@ class CanStatsDialog(QDialog):
         layout.addWidget(QLabel(head))
 
         self.table = QTableWidget(0, 5)
+        self.table.setStyleSheet(STATS_TABLE_STYLE)
         self.table.setHorizontalHeaderLabels(
             [stats.key_title, "n", "%", "Heat", "Детали"]
         )
@@ -60,16 +63,20 @@ class CanStatsDialog(QDialog):
         for i, row in enumerate(stats.rows):
             key_item = QTableWidgetItem(row.key)
             key_item.setData(Qt.UserRole, row)
+            key_item.setForeground(QBrush(COLORS.table_text))
             n_item = QTableWidgetItem(str(row.count))
             n_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            n_item.setForeground(QBrush(COLORS.table_text))
             pct_item = QTableWidgetItem(f"{100.0 * row.share:.1f}")
             pct_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            pct_item.setForeground(QBrush(COLORS.table_text))
             heat = QTableWidgetItem(
                 "█" * max(1, int(round(20 * row.share / max_share)))
             )
-            heat.setForeground(QBrush(QColor(20, 90, 60)))
+            heat.setForeground(QBrush(COLORS.table_text))
             heat.setBackground(QBrush(_heat(row.share / max_share)))
             detail_item = QTableWidgetItem(row.detail)
+            detail_item.setForeground(QBrush(COLORS.table_text))
             for col, item in enumerate((key_item, n_item, pct_item, heat, detail_item)):
                 self.table.setItem(i, col, item)
 

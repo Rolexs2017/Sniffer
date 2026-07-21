@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .format_lines import fmt_pair
+
 
 @dataclass
 class CanSignal:
@@ -143,28 +145,33 @@ def decode_signal(sig: CanSignal, data: bytes) -> float:
 
 
 def decode_can_frame(db: DbcDatabase | None, frame_id: int, payload_hex: str) -> list[str]:
-    lines = ["— CAN / DBC —"]
-    if db is None:
-        lines.append("DBC не загружен (Файл → Загрузить DBC…)")
-        return lines
-    msg = db.get(frame_id)
-    if msg is None:
-        lines.append(f"ID 0x{frame_id:X} нет в {Path(db.path).name or 'DBC'}")
-        return lines
-
     hx = "".join(c for c in payload_hex if c in "0123456789abcdefABCDEF")
     if len(hx) % 2:
         hx = hx[:-1]
     data = bytes.fromhex(hx) if hx else b""
-    lines.append(f"Сообщение: {msg.name} (DLC {msg.dlc})")
+    data_s = hx.upper() if hx else "(пусто)"
+
+    lines = ["— CAN —"]
+    if db is None:
+        lines.append(fmt_pair("ID", f"0x{frame_id:X}", "данные", data_s))
+        lines.append("  DBC не загружен (Файл → Загрузить DBC…)")
+        return lines
+    msg = db.get(frame_id)
+    if msg is None:
+        lines.append(fmt_pair("ID", f"0x{frame_id:X}", "данные", data_s))
+        lines.append(f"  ID 0x{frame_id:X} нет в {Path(db.path).name or 'DBC'}")
+        return lines
+
+    lines.append(f"  сообщение - {msg.name} (DLC {msg.dlc})")
     if not msg.signals:
-        lines.append("  (нет сигналов)")
+        lines.append(fmt_pair("ID", f"0x{frame_id:X}", "данные", data_s))
         return lines
     for sig in msg.signals:
         try:
             val = decode_signal(sig, data)
-            unit = f" {sig.unit}" if sig.unit else ""
-            lines.append(f"  {sig.name} = {val:g}{unit}")
+            unit = sig.unit.strip()
+            val_s = f"{val:g} {unit}".strip() if unit else f"{val:g}"
+            lines.append(fmt_pair("сигнал", sig.name, "значение", val_s))
         except Exception as e:
-            lines.append(f"  {sig.name}: ошибка ({e})")
+            lines.append(f"  сигнал - {sig.name}; ошибка - {e}")
     return lines

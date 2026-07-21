@@ -6,7 +6,7 @@ import re
 from .base import LogRecord, ParseResult, Protocol
 
 _MB_REG = re.compile(
-    r"^(R|C)(\d{4}):\s*(.+)$",
+    r"^(R|C)(\d{4,5}):\s*(.+)$",
     re.IGNORECASE,
 )
 _I2C_ROW = re.compile(

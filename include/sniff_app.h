@@ -33,14 +33,9 @@ uint8_t sniff_app_usart_format(void);
 void sniff_app_set_can_bitrate(uint32_t bitrate);
 uint32_t sniff_app_can_bitrate(void);
 
-/* USB MSC: пауза RS485 (SPI/flash); пины UART больше не делят с USB */
+/* USB MSC: пауза RS485 (отключить USART1 на время USB) */
 void sniff_app_pause_rs485(void);
 void sniff_app_resume_rs485(void);
-
-/* PB12 — питание модуля RS485 (hold/unhold; USB → rs485_pwr_cut) */
-void sniff_app_rs485_pwr_hold(void);
-void sniff_app_rs485_pwr_unhold(void);
-void sniff_app_rs485_pwr_cut(void);
 /** После Modbus scan TX — вернуть listen + RX IT */
 void sniff_app_rs485_listen_resume(void);
 /** Сброс USART1 (RS485) + буфера после glitch / power-cycle. */

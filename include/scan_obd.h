@@ -47,6 +47,9 @@ void scan_obd_status_text(char *dst, size_t dst_sz);
 
 void scan_obd_set_line_fn(scan_obd_line_fn fn);
 
+/** Строка «M01 PID0C  OK» / «M01 PID0C  -» для экрана сканера. */
+void scan_obd_live_text(char *dst, size_t dst_sz);
+
 #ifdef __cplusplus
 }
 #endif

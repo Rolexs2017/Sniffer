@@ -123,7 +123,7 @@ def detect_from_text(text: str) -> Protocol | None:
             return Protocol.UART
         if re.match(r"^S\s+(TX|RX)\b", s, re.I):
             return Protocol.I2C
-        if re.match(r"^(R|C)\d{4}:", s):
+        if re.match(r"^(R|C)\d{4,5}:", s):
             return Protocol.MAP_MB
         if re.match(r"^[0-9A-Fa-f]{2,4}:\s+[0-9A-Fa-f]", s):
             return Protocol.MAP_I2C

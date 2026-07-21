@@ -15,6 +15,9 @@ static uint8_t s_overflow;
 static uint32_t s_bitrate;
 static uint32_t s_duration_ms;
 static uint32_t s_t0_ms;
+static uint32_t s_live_id;
+static uint8_t s_live_ext;
+static uint8_t s_live_got;
 static char s_status[40];
 
 static void set_status(const char *s)
@@ -58,6 +61,9 @@ static void on_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uint8_t
     s_tab[idx].rtr = rtr ? 1u : 0u;
     s_tab[idx].dlc = dlc > 8u ? 8u : dlc;
     s_tab[idx].count++;
+    s_live_id = id;
+    s_live_ext = ext ? 1u : 0u;
+    s_live_got = 1u;
     n = s_tab[idx].dlc;
     if (n && data && !rtr) {
         memcpy(s_tab[idx].data, data, n);
@@ -90,6 +96,9 @@ bool scan_can_begin(uint32_t bitrate_hz, uint32_t duration_ms)
     s_bitrate = bitrate_hz ? bitrate_hz : 500000u;
     s_duration_ms = duration_ms;
     s_t0_ms = HAL_GetTick();
+    s_live_id = 0;
+    s_live_ext = 0;
+    s_live_got = 0;
 
     if (!sniff_can_init(s_bitrate)) {
         s_state = SCAN_CAN_ERROR;
@@ -171,4 +180,20 @@ const scan_can_entry_t *scan_can_entries(void)
 bool scan_can_overflow(void)
 {
     return s_overflow != 0u;
+}
+
+void scan_can_live_text(char *dst, size_t dst_sz)
+{
+    if (!dst || dst_sz == 0) {
+        return;
+    }
+    if (s_state != SCAN_CAN_RUNNING || !s_live_got) {
+        snprintf(dst, dst_sz, "ID ---  -");
+        return;
+    }
+    if (s_live_ext) {
+        snprintf(dst, dst_sz, "ID x%lX  OK", (unsigned long)s_live_id);
+    } else {
+        snprintf(dst, dst_sz, "ID %03lX  OK", (unsigned long)s_live_id);
+    }
 }

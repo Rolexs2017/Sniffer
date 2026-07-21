@@ -24,6 +24,7 @@
 #include "ui_sniff_log.h"
 #include "ui_settings.h"
 #include "ui_session.h"
+#include "ui_log_bin.h"
 #include "snf_crypto.h"
 #include "capture_policy.h"
 #include "sys_status.h"
@@ -157,9 +158,8 @@ static const btn_t s_menu_back = { 10, 188, 300, 28, "Назад" };
 /* Сканер CAN (пассивный ID) */
 static const btn_t s_scan_can_rate = { 10,  40, 300, 28, NULL };
 static const btn_t s_scan_can_dur  = { 10,  72, 300, 28, NULL };
-static const btn_t s_scan_can_run  = { 10, 108, 145, 28, "Старт" };
-static const btn_t s_scan_can_stop = { 165, 108, 145, 28, "Стоп" };
-static const btn_t s_scan_can_back = { 10, 144, 300, 28, "Назад" };
+static const btn_t s_scan_can_run  = { 10, 108, 145, 28, NULL };
+static const btn_t s_scan_can_back = { 165, 108, 145, 28, "Назад" };
 
 /* Сканер OBD */
 static const btn_t s_sobd_rate = { 10,  40, 300, 28, NULL };
@@ -168,17 +168,16 @@ static const btn_t s_sobd_m03  = { 70,  72, 56, 28, "03" };
 static const btn_t s_sobd_m07  = { 130, 72, 56, 28, "07" };
 static const btn_t s_sobd_m0a  = { 190, 72, 56, 28, "0A" };
 static const btn_t s_sobd_m09  = { 250, 72, 60, 28, "09" };
-static const btn_t s_sobd_run  = { 10, 104, 145, 28, "Старт" };
-static const btn_t s_sobd_stop = { 165, 104, 145, 28, "Стоп" };
-static const btn_t s_sobd_clr  = { 10, 136, 145, 28, "Очист.DTC" };
-static const btn_t s_sobd_back = { 165, 136, 145, 28, "Назад" };
+static const btn_t s_sobd_run  = { 10, 104, 145, 28, NULL };
+static const btn_t s_sobd_back = { 165, 104, 145, 28, "Назад" };
+static const btn_t s_sobd_clr  = { 10, 136, 300, 28, "Очист.DTC" };
 
-static const btn_t s_i2c_scan = { 10,  48, 300, 40, "Сканировать" };
-static const btn_t s_i2c_back = { 10,  96, 300, 36, "Назад" };
+static const btn_t s_i2c_scan = { 10,  48, 300, 40, NULL };
+static const btn_t s_i2c_back = { 10, 118, 300, 36, "Назад" };
 
 static const btn_t s_mb_baud = { 10,  44, 300, 36, NULL }; /* label dynamic */
 static const btn_t s_mb_fmt  = { 10,  88, 300, 36, NULL };
-static const btn_t s_mb_scan = { 10, 132, 145, 36, "Скан" };
+static const btn_t s_mb_scan = { 10, 132, 145, 36, NULL };
 static const btn_t s_mb_back = { 165, 132, 145, 36, "Назад" };
 
 /* Список устройств после скана */
@@ -285,6 +284,7 @@ static uint32_t s_log_view_off;
 static uint32_t s_log_view_next;
 static uint8_t s_log_view_n;
 static uint8_t s_log_at_end;
+static uint8_t s_log_view_bin1;
 static char s_log_view_lines[LOG_VIEW_LINES][LOG_VIEW_COLS];
 static char s_log_item_lbl[5][28];
 static uint32_t s_log_size_cache[LOG_FILE_COUNT];
@@ -306,6 +306,28 @@ static char    s_scan_can_rate_lbl[24];
 static char    s_scan_can_dur_lbl[24];
 static char    s_scan_can_prog[48];
 
+#define SCAN_LIVE_Y_I2C   92u
+#define SCAN_LIVE_Y_MB    174u
+#define SCAN_LIVE_Y_CAN   168u
+#define SCAN_LIVE_Y_OBD   152u
+
+static char s_scan_live_line[36];
+static char s_mb_scan_lbl[12];
+static char s_i2c_scan_lbl[12];
+static char s_scan_can_lbl[12];
+static char s_sobd_scan_lbl[12];
+
+static uint8_t           s_mb_scan_active;
+static scan_modbus_sess_t s_mb_scan_sess;
+static uint16_t          s_mb_scan_cur;
+static uint8_t           s_mb_scan_end;
+static uint16_t          s_mb_scan_timeout;
+
+static uint8_t       s_i2c_scan_active;
+static scan_i2c_sess_t s_i2c_scan_sess;
+static uint8_t       s_i2c_scan_cur;
+static uint8_t       s_i2c_scan_end;
+
 static const uint32_t s_scan_can_durs_ms[] = { 5000u, 15000u, 30000u, 0u };
 #define SCAN_CAN_DUR_COUNT  4u
 
@@ -313,11 +335,19 @@ static uint8_t  s_map_i2c_width8;   /* 1=8bit 0=16bit */
 static uint8_t  s_map_i2c_start_i;  /* index into starts */
 static uint8_t  s_map_i2c_len_i;    /* 0=16 1=64 2=256 */
 static uint8_t  s_map_mb_type;      /* scan_mb_map_type_t */
-static uint8_t  s_map_mb_start_i;   /* 0/100/1000 */
-static uint8_t  s_map_mb_qty_i;     /* 8/16/32/64 */
+static const uint16_t s_map_mb_starts[] = {
+    0u, 1u, 100u, 400u, 1000u, 2000u, 4096u, 8192u, 8448u, 10000u
+};
+#define MAP_MB_START_COUNT  (sizeof(s_map_mb_starts) / sizeof(s_map_mb_starts[0]))
+
+static const uint16_t s_map_mb_qtys[] = { 8u, 16u, 32u, 64u, 128u };
+#define MAP_MB_QTY_COUNT    (sizeof(s_map_mb_qtys) / sizeof(s_map_mb_qtys[0]))
+
+static uint8_t  s_map_mb_start_i;
+static uint8_t  s_map_mb_qty_i;
 static union {
     uint8_t  bytes[256];
-    uint16_t words[64];
+    uint16_t words[128];
 } s_map_data;
 static uint16_t s_map_len;          /* bytes or regs/coils count */
 static uint8_t  s_map_have;
@@ -483,11 +513,299 @@ static void set_status(const char *s)
     paint_status_in_header();
 }
 
-static void draw_result_area(uint16_t y)
+static void redraw_scan_can(void);
+static void redraw_scan_obd(void);
+static void scan_obd_ui_stop(void);
+static bool scan_obd_ui_start(uint8_t mask);
+static void scan_can_ui_stop(void);
+static bool scan_can_ui_start(void);
+static void scan_can_ui_finish_if_done(void);
+static void sniff_ui_stop_all(void);
+static void apply_mb_scan_settings(void);
+static void sync_mb_settings_from_app(void);
+static void go_scan_i2c_list(void);
+static void go_scan_mb_list(void);
+
+static void scan_live_set(const char *line)
 {
-    ili9341_fill_rect(10, y, 300, 52, COLOR_BLACK);
-    ili9341_draw_str(10, y, "Результат:", COLOR_GRAY, COLOR_BLACK, 1);
-    ili9341_draw_str(10, (uint16_t)(y + 14), s_result, COLOR_YELLOW, COLOR_BLACK, 2);
+    snprintf(s_scan_live_line, sizeof(s_scan_live_line), "%s",
+             line ? line : "addr --  -");
+}
+
+static void scan_live_reset(void)
+{
+    scan_live_set("addr --  -");
+}
+
+static void scan_live_summary(uint8_t n, bool stopped)
+{
+    if (stopped) {
+        snprintf(s_scan_live_line, sizeof(s_scan_live_line), "n=%u  стоп", (unsigned)n);
+    } else {
+        snprintf(s_scan_live_line, sizeof(s_scan_live_line), "n=%u", (unsigned)n);
+    }
+}
+
+static void scan_live_paint(uint16_t y)
+{
+    ili9341_fill_rect(8, y, 304, 20, COLOR_BLACK);
+    ili9341_draw_str(8, y, s_scan_live_line, COLOR_CYAN, COLOR_BLACK, 2);
+}
+
+static void scan_mb_progress_cb(uint8_t addr, bool found, void *ctx)
+{
+    char line[32];
+    (void)ctx;
+    snprintf(line, sizeof(line), "addr %u  %s", (unsigned)addr, found ? "OK" : "-");
+    scan_live_set(line);
+    scan_live_paint(SCAN_LIVE_Y_MB);
+}
+
+static void scan_i2c_progress_cb(uint8_t addr, bool found, void *ctx)
+{
+    char line[32];
+    (void)ctx;
+    snprintf(line, sizeof(line), "addr %02X  %s", (unsigned)addr, found ? "OK" : "-");
+    scan_live_set(line);
+    scan_live_paint(SCAN_LIVE_Y_I2C);
+}
+
+static void scan_mb_scan_btn_draw(void)
+{
+    btn_t b = s_mb_scan;
+    uint16_t fill = s_mb_scan_active ? COLOR_ORANGE : COLOR_GREEN;
+    uint16_t text = s_mb_scan_active ? COLOR_WHITE : COLOR_BLACK;
+    snprintf(s_mb_scan_lbl, sizeof(s_mb_scan_lbl), "%s",
+             s_mb_scan_active ? "Стоп" : "Скан");
+    b.label = s_mb_scan_lbl;
+    draw_button(&b, fill, text);
+}
+
+static void scan_i2c_scan_btn_draw(void)
+{
+    btn_t b = s_i2c_scan;
+    uint16_t fill = s_i2c_scan_active ? COLOR_ORANGE : COLOR_BLUE;
+    uint16_t text = COLOR_WHITE;
+    snprintf(s_i2c_scan_lbl, sizeof(s_i2c_scan_lbl), "%s",
+             s_i2c_scan_active ? "Стоп" : "Скан");
+    b.label = s_i2c_scan_lbl;
+    draw_button(&b, fill, text);
+}
+
+static void scan_can_scan_btn_draw(void)
+{
+    btn_t b = s_scan_can_run;
+    uint16_t fill = s_scan_can_active ? COLOR_ORANGE : COLOR_GREEN;
+    uint16_t text = s_scan_can_active ? COLOR_WHITE : COLOR_WHITE;
+    snprintf(s_scan_can_lbl, sizeof(s_scan_can_lbl), "%s",
+             s_scan_can_active ? "Стоп" : "Скан");
+    b.label = s_scan_can_lbl;
+    draw_button(&b, fill, text);
+}
+
+static void scan_obd_scan_btn_draw(void)
+{
+    btn_t b = s_sobd_run;
+    uint16_t fill = s_sobd_active ? COLOR_ORANGE : COLOR_GREEN;
+    uint16_t text = s_sobd_active ? COLOR_WHITE : COLOR_WHITE;
+    snprintf(s_sobd_scan_lbl, sizeof(s_sobd_scan_lbl), "%s",
+             s_sobd_active ? "Стоп" : "Скан");
+    b.label = s_sobd_scan_lbl;
+    draw_button(&b, fill, text);
+}
+
+static void scan_can_ui_toggle(void)
+{
+    if (s_scan_can_active) {
+        scan_can_stop();
+        scan_can_ui_finish_if_done();
+    } else if (scan_can_ui_start()) {
+        redraw_scan_can();
+    }
+}
+static void scan_obd_ui_toggle(void)
+{
+    if (s_sobd_active) {
+        scan_obd_ui_stop();
+        redraw_scan_obd();
+        set_status("остановлено");
+    } else if (scan_obd_ui_start(s_sobd_modes)) {
+        redraw_scan_obd();
+    }
+}
+
+static void scan_mb_ui_finish(bool stopped)
+{
+    scan_modbus_sess_end(&s_mb_scan_sess);
+    s_mb_scan_active = 0;
+    sniff_app_uart_restart();
+    scan_live_summary(s_scan_found_n, stopped);
+    scan_live_paint(SCAN_LIVE_Y_MB);
+    scan_mb_scan_btn_draw();
+    led_blink(2);
+    if (s_scan_found_n > 0) {
+        go_scan_mb_list();
+        set_status("выберите устройство");
+    } else {
+        set_status(stopped ? "остановлено" : "ничего не найдено");
+    }
+}
+
+static void scan_mb_ui_stop(void)
+{
+    if (!s_mb_scan_active) {
+        return;
+    }
+    scan_modbus_sess_abort(&s_mb_scan_sess);
+    scan_mb_ui_finish(true);
+}
+
+static void scan_mb_ui_step(void)
+{
+    scan_mb_tick_t st;
+
+    if (!s_mb_scan_active) {
+        return;
+    }
+    st = scan_modbus_sess_tick(&s_mb_scan_sess);
+    if (st == SCAN_MB_TICK_BUSY) {
+        return;
+    }
+    if (st == SCAN_MB_TICK_ABORT) {
+        scan_mb_ui_finish(true);
+        return;
+    }
+
+    {
+        bool hit = (st == SCAN_MB_TICK_FOUND);
+        scan_mb_progress_cb((uint8_t)s_mb_scan_cur, hit, NULL);
+        if (hit && s_scan_found_n < SCAN_DEV_MAX) {
+            s_scan_found[s_scan_found_n++] = (uint8_t)s_mb_scan_cur;
+        }
+    }
+
+    if (s_mb_scan_cur >= s_mb_scan_end) {
+        scan_mb_ui_finish(false);
+        return;
+    }
+    s_mb_scan_cur++;
+    scan_modbus_sess_addr_begin(&s_mb_scan_sess, (uint8_t)s_mb_scan_cur, s_mb_scan_timeout);
+}
+
+static bool scan_mb_ui_start(void)
+{
+    if (usb_msc_is_active()) {
+        set_status("сначала выйди из USB");
+        return false;
+    }
+    sniff_ui_stop_all();
+    sync_mb_settings_from_app();
+    apply_mb_scan_settings();
+    s_scan_found_n = 0;
+    s_mb_scan_cur = s_settings.mb_scan_from;
+    s_mb_scan_end = s_settings.mb_scan_to;
+    if (s_mb_scan_cur < SCAN_MB_ADDR_MIN) {
+        s_mb_scan_cur = SCAN_MB_ADDR_MIN;
+    }
+    if (s_mb_scan_end > SCAN_MB_ADDR_MAX) {
+        s_mb_scan_end = SCAN_MB_ADDR_MAX;
+    }
+    if (s_mb_scan_cur > s_mb_scan_end) {
+        set_status("неверный диапазон");
+        return false;
+    }
+    s_mb_scan_timeout = 120u;
+    if (!scan_modbus_sess_begin(&s_mb_scan_sess)) {
+        set_status("ошибка шины");
+        return false;
+    }
+    scan_modbus_sess_addr_begin(&s_mb_scan_sess, (uint8_t)s_mb_scan_cur, s_mb_scan_timeout);
+    s_mb_scan_active = 1;
+    scan_live_reset();
+    scan_live_paint(SCAN_LIVE_Y_MB);
+    scan_mb_scan_btn_draw();
+    set_status("Скан Modbus...");
+    led_blink(1);
+    return true;
+}
+
+static void scan_mb_ui_toggle(void)
+{
+    if (s_mb_scan_active) {
+        scan_mb_ui_stop();
+    } else {
+        (void)scan_mb_ui_start();
+    }
+}
+
+static void scan_i2c_ui_finish(bool stopped)
+{
+    scan_i2c_sess_end(&s_i2c_scan_sess);
+    s_i2c_scan_active = 0;
+    scan_live_summary(s_scan_found_n, stopped);
+    scan_live_paint(SCAN_LIVE_Y_I2C);
+    scan_i2c_scan_btn_draw();
+    led_blink(2);
+    if (s_scan_found_n > 0) {
+        go_scan_i2c_list();
+        set_status("выберите устройство");
+    } else {
+        set_status(stopped ? "остановлено" : "ничего не найдено");
+    }
+}
+
+static void scan_i2c_ui_stop(void)
+{
+    if (!s_i2c_scan_active) {
+        return;
+    }
+    scan_i2c_ui_finish(true);
+}
+
+static void scan_i2c_ui_step(void)
+{
+    bool hit;
+
+    if (!s_i2c_scan_active) {
+        return;
+    }
+    hit = scan_i2c_sess_probe(&s_i2c_scan_sess, s_i2c_scan_cur);
+    scan_i2c_progress_cb(s_i2c_scan_cur, hit, NULL);
+    if (hit && s_scan_found_n < SCAN_DEV_MAX) {
+        s_scan_found[s_scan_found_n++] = s_i2c_scan_cur;
+    }
+    if (s_i2c_scan_cur >= s_i2c_scan_end) {
+        scan_i2c_ui_finish(false);
+        return;
+    }
+    s_i2c_scan_cur++;
+}
+
+static bool scan_i2c_ui_start(void)
+{
+    s_scan_found_n = 0;
+    s_i2c_scan_cur = 0x08u;
+    s_i2c_scan_end = 0x77u;
+    if (!scan_i2c_sess_begin(&s_i2c_scan_sess)) {
+        set_status("ошибка I2C");
+        return false;
+    }
+    s_i2c_scan_active = 1;
+    scan_live_reset();
+    scan_live_paint(SCAN_LIVE_Y_I2C);
+    scan_i2c_scan_btn_draw();
+    set_status("Скан I2C...");
+    led_blink(1);
+    return true;
+}
+
+static void scan_i2c_ui_toggle(void)
+{
+    if (s_i2c_scan_active) {
+        scan_i2c_ui_stop();
+    } else {
+        (void)scan_i2c_ui_start();
+    }
 }
 
 static void redraw_home(void);
@@ -501,7 +819,6 @@ static void redraw_scan_menu(void);
 static void redraw_scan_i2c(void);
 static void redraw_scan_mb(void);
 static void redraw_scan_obd(void);
-static void scan_obd_ui_stop(void);
 static void redraw_scan_can(void);
 static void redraw_scan_can_list(void);
 static void scan_can_ui_stop(void);
@@ -558,6 +875,12 @@ static void sniff_ui_stop_all(void)
     }
     if (s_scan_can_active) {
         scan_can_ui_stop();
+    }
+    if (s_mb_scan_active) {
+        scan_mb_ui_stop();
+    }
+    if (s_i2c_scan_active) {
+        scan_i2c_ui_stop();
     }
     sniff_app_set_channels(0);
 }
@@ -833,7 +1156,6 @@ static void mb_sniff_stop(void)
     s_mb_paused = 0;
     sniff_rs485_set_frame_hook(NULL);
     mb_log_close();
-    sniff_app_rs485_pwr_unhold();
     sniff_app_set_channels(0);
     update_mb_labels();
     if (s_screen == UI_SCAN_MB_MAP) {
@@ -856,7 +1178,6 @@ static void mb_sniff_start(void)
         return;
     }
     sniff_ui_stop_all();
-    sniff_app_rs485_pwr_hold();
     apply_mb_settings();
     mb_rtu_reset();
     update_mb_labels();
@@ -1897,6 +2218,12 @@ static void go_scan_menu(void)
     if (s_scan_can_active) {
         scan_can_ui_stop();
     }
+    if (s_mb_scan_active) {
+        scan_mb_ui_stop();
+    }
+    if (s_i2c_scan_active) {
+        scan_i2c_ui_stop();
+    }
     s_screen = UI_SCAN_MENU;
     redraw_scan_menu();
 }
@@ -1904,7 +2231,6 @@ static void go_scan_menu(void)
 static void go_scan_i2c(void)
 {
     s_screen = UI_SCAN_I2C;
-    snprintf(s_result, sizeof(s_result), "—");
     redraw_scan_i2c();
 }
 
@@ -1912,7 +2238,7 @@ static void go_scan_mb(void)
 {
     s_screen = UI_SCAN_MB;
     sync_mb_settings_from_app();
-    snprintf(s_result, sizeof(s_result), "—");
+    apply_mb_scan_settings();
     redraw_scan_mb();
 }
 
@@ -2411,6 +2737,21 @@ static void log_view_load(uint32_t start)
         return;
     }
 
+    if (s_log_view_bin1) {
+        uint8_t at_end = 0;
+        s_log_view_n = ui_log_bin_fill_lines(s_log_view_chunk, got, start,
+                                             s_log_view_size,
+                                             s_log_view_lines, LOG_VIEW_LINES,
+                                             &s_log_view_off, &s_log_view_next,
+                                             &at_end);
+        s_log_at_end = at_end;
+        if (s_log_view_n == 0u) {
+            snprintf(s_log_view_lines[0], LOG_VIEW_COLS, "(нет строк)");
+            s_log_view_n = 1;
+        }
+        return;
+    }
+
     uint16_t i = 0;
     /* Выровнять на начало строки (\n или \r\n). Нет разделителя — показать сырой кусок. */
     if (start > 0u) {
@@ -2733,6 +3074,7 @@ static void go_log_view(uint8_t idx)
     if (!storage_log_stat(s_log_view_name, &s_log_view_size)) {
         s_log_view_size = 0;
     }
+    s_log_view_bin1 = ui_log_bin_probe(s_log_view_name) ? 1u : 0u;
     s_screen = UI_LOG_VIEW;
     /* Открывать с начала — хвост по кнопке «Кон» */
     log_view_load(0);
@@ -3052,7 +3394,7 @@ static void redraw_home(void)
 {
     HAL_GPIO_WritePin(TOUCH_CS_PORT, TOUCH_CS_PIN, GPIO_PIN_SET);
     ili9341_fill(COLOR_BLACK);
-    draw_header("СНИФФЕР F411");
+    draw_header("универсальный сканнер");
     draw_button(&s_home_sniff, (s_home_sel == 0) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_home_scan,  (s_home_sel == 1) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
     draw_button(&s_home_scope, (s_home_sel == 2) ? COLOR_ORANGE : COLOR_BLUE, COLOR_WHITE);
@@ -3373,8 +3715,7 @@ static void redraw_scan_can(void)
                         s_scan_can_active ? COLOR_DKGRAY : COLOR_BLUE);
     draw_mb_setting_btn(&s_scan_can_dur, s_scan_can_dur_lbl,
                         s_scan_can_active ? COLOR_DKGRAY : COLOR_BLUE);
-    draw_button(&s_scan_can_run, s_scan_can_active ? COLOR_DKGRAY : COLOR_GREEN, COLOR_WHITE);
-    draw_button(&s_scan_can_stop, s_scan_can_active ? COLOR_ORANGE : COLOR_DKGRAY, COLOR_WHITE);
+    scan_can_scan_btn_draw();
     draw_button(&s_scan_can_back, COLOR_DKGRAY, COLOR_WHITE);
     {
         char st[40];
@@ -3391,8 +3732,10 @@ static void redraw_scan_can(void)
                      "лог: CANMAP  listen-only");
         }
         ili9341_draw_str(8, 184, s_scan_can_prog, COLOR_YELLOW, COLOR_BLACK, 1);
+        scan_can_live_text(s_scan_live_line, sizeof(s_scan_live_line));
+        scan_live_paint(SCAN_LIVE_Y_CAN);
     }
-    set_status(s_scan_can_active ? "скан…" : "bitrate / время / Старт");
+    set_status(s_scan_can_active ? "скан…" : "bitrate / время / Скан");
 }
 
 static void redraw_scan_can_list(void)
@@ -3462,10 +3805,9 @@ static void redraw_scan_obd(void)
     draw_sobd_mode_btn(&s_sobd_m07, SCAN_OBD_MODE_07);
     draw_sobd_mode_btn(&s_sobd_m0a, SCAN_OBD_MODE_0A);
     draw_sobd_mode_btn(&s_sobd_m09, SCAN_OBD_MODE_09);
-    draw_button(&s_sobd_run, s_sobd_active ? COLOR_DKGRAY : COLOR_GREEN, COLOR_WHITE);
-    draw_button(&s_sobd_stop, s_sobd_active ? COLOR_ORANGE : COLOR_DKGRAY, COLOR_WHITE);
-    draw_button(&s_sobd_clr, s_sobd_active ? COLOR_DKGRAY : COLOR_RED, COLOR_WHITE);
+    scan_obd_scan_btn_draw();
     draw_button(&s_sobd_back, COLOR_DKGRAY, COLOR_WHITE);
+    draw_button(&s_sobd_clr, s_sobd_active ? COLOR_DKGRAY : COLOR_RED, COLOR_WHITE);
 
     {
         char st[40];
@@ -3478,18 +3820,23 @@ static void redraw_scan_obd(void)
             snprintf(s_sobd_prog, sizeof(s_sobd_prog), "лог: OBDMAP  Mode галочки");
         }
         ili9341_draw_str(8, 168, s_sobd_prog, COLOR_YELLOW, COLOR_BLACK, 1);
+        scan_obd_live_text(s_scan_live_line, sizeof(s_scan_live_line));
+        scan_live_paint(SCAN_LIVE_Y_OBD);
     }
     sniff_ui_log_draw(&s_sniff_log, SNIFF_LOG_STYLE_OBD, 184u, 2u);
-    set_status(s_sobd_active ? "скан…" : "Mode / Старт / Очист.DTC");
+    set_status(s_sobd_active ? "скан…" : "Mode / Скан / Очист.DTC");
 }
 
 static void redraw_scan_i2c(void)
 {
     ili9341_fill(COLOR_BLACK);
     draw_header("Сканер I2C");
-    draw_button(&s_i2c_scan, COLOR_BLUE, COLOR_WHITE);
+    scan_i2c_scan_btn_draw();
     draw_button(&s_i2c_back, COLOR_DKGRAY, COLOR_WHITE);
-    draw_result_area(148);
+    if (!s_i2c_scan_active) {
+        scan_live_reset();
+    }
+    scan_live_paint(SCAN_LIVE_Y_I2C);
 }
 
 static void redraw_scan_mb(void)
@@ -3497,12 +3844,17 @@ static void redraw_scan_mb(void)
     update_mb_labels();
     ili9341_fill(COLOR_BLACK);
     draw_header("Сканер Modbus");
-    draw_mb_setting_btn(&s_mb_baud, s_mb_baud_lbl, COLOR_BLUE);
-    draw_mb_setting_btn(&s_mb_fmt, s_mb_fmt_lbl, COLOR_BLUE);
-    draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
+    draw_mb_setting_btn(&s_mb_baud, s_mb_baud_lbl,
+                        s_mb_scan_active ? COLOR_DKGRAY : COLOR_BLUE);
+    draw_mb_setting_btn(&s_mb_fmt, s_mb_fmt_lbl,
+                        s_mb_scan_active ? COLOR_DKGRAY : COLOR_BLUE);
+    scan_mb_scan_btn_draw();
     draw_button(&s_mb_back, COLOR_DKGRAY, COLOR_WHITE);
-    draw_result_area(176);
-    set_status("тап: скорость / формат / скан");
+    if (!s_mb_scan_active) {
+        scan_live_reset();
+    }
+    scan_live_paint(SCAN_LIVE_Y_MB);
+    set_status(s_mb_scan_active ? "скан…" : "тап: скорость / формат / скан");
 }
 
 static void redraw_scan_dev_list(bool i2c)
@@ -3551,14 +3903,12 @@ static uint16_t map_i2c_len(void)
 
 static uint16_t map_mb_start(void)
 {
-    static const uint16_t S[] = { 0u, 100u, 1000u };
-    return S[s_map_mb_start_i % 3u];
+    return s_map_mb_starts[s_map_mb_start_i % MAP_MB_START_COUNT];
 }
 
 static uint16_t map_mb_qty(void)
 {
-    static const uint16_t Q[] = { 8u, 16u, 32u, 64u };
-    return Q[s_map_mb_qty_i % 4u];
+    return s_map_mb_qtys[s_map_mb_qty_i % MAP_MB_QTY_COUNT];
 }
 
 static void map_update_labels(bool i2c)
@@ -3579,8 +3929,13 @@ static void map_update_labels(bool i2c)
         } else if (s_map_mb_type == (uint8_t)SCAN_MB_MAP_COILS) {
             t = "C";
         }
+        uint16_t st = map_mb_start();
         snprintf(s_map_lbl0, sizeof(s_map_lbl0), "type=%s", t);
-        snprintf(s_map_lbl1, sizeof(s_map_lbl1), "st=%u", (unsigned)map_mb_start());
+        if (st >= 4096u) {
+            snprintf(s_map_lbl1, sizeof(s_map_lbl1), "st=0x%X", (unsigned)st);
+        } else {
+            snprintf(s_map_lbl1, sizeof(s_map_lbl1), "st=%u", (unsigned)st);
+        }
         snprintf(s_map_lbl2, sizeof(s_map_lbl2), "q=%u", (unsigned)map_mb_qty());
     }
 }
@@ -3887,67 +4242,6 @@ static uint8_t map_max_scroll(bool i2c)
     return (uint8_t)(rows - 5u);
 }
 
-static void do_scan_i2c(void)
-{
-    led_blink(1);
-    draw_button(&s_i2c_scan, COLOR_ORANGE, COLOR_BLACK);
-    set_status("Скан I2C...");
-
-    s_scan_found_n = 0;
-    if (scan_i2c_run(0x08, 0x77, s_scan_found, &s_scan_found_n, (uint8_t)SCAN_DEV_MAX)) {
-        snprintf(s_result, sizeof(s_result), "n=%u", (unsigned)s_scan_found_n);
-        draw_button(&s_i2c_scan, COLOR_BLUE, COLOR_WHITE);
-        draw_result_area(148);
-        if (s_scan_found_n > 0) {
-            go_scan_i2c_list();
-            set_status("выберите устройство");
-        } else {
-            set_status("ничего не найдено");
-        }
-    } else {
-        snprintf(s_result, sizeof(s_result), "ошибка");
-        draw_button(&s_i2c_scan, COLOR_BLUE, COLOR_WHITE);
-        draw_result_area(148);
-        set_status("ошибка");
-    }
-    led_blink(2);
-}
-
-static void do_scan_modbus(void)
-{
-    led_blink(1);
-    if (usb_msc_is_active()) {
-        set_status("сначала выйди из USB");
-        return;
-    }
-    sniff_ui_stop_all();
-    apply_mb_scan_settings();
-    draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
-    set_status("Скан Modbus...");
-
-    s_scan_found_n = 0;
-    if (scan_modbus_run(s_settings.mb_scan_from, s_settings.mb_scan_to, 150,
-                        s_scan_found, &s_scan_found_n, (uint8_t)SCAN_DEV_MAX)) {
-        snprintf(s_result, sizeof(s_result), "n=%u", (unsigned)s_scan_found_n);
-        sniff_app_uart_restart();
-        draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
-        draw_result_area(176);
-        if (s_scan_found_n > 0) {
-            go_scan_mb_list();
-            set_status("выберите устройство");
-        } else {
-            set_status("ничего не найдено");
-        }
-    } else {
-        snprintf(s_result, sizeof(s_result), "ошибка");
-        sniff_app_uart_restart();
-        draw_button(&s_mb_scan, COLOR_ORANGE, COLOR_BLACK);
-        draw_result_area(176);
-        set_status("ошибка");
-    }
-    led_blink(2);
-}
-
 static void draw_usb_space_lines(const storage_msc_space_t *sp)
 {
     char line[48];
@@ -4215,32 +4509,19 @@ static void handle_key(void)
                     go_scan_obd();
                 }
             } else if (s_screen == UI_SCAN_I2C) {
-                do_scan_i2c();
+                scan_i2c_ui_toggle();
             } else if (s_screen == UI_SCAN_MB) {
-                do_scan_modbus();
+                scan_mb_ui_toggle();
             } else if (s_screen == UI_SCAN_CAN) {
-                if (!s_scan_can_active) {
-                    if (scan_can_ui_start()) {
-                        redraw_scan_can();
-                    }
-                } else {
-                    scan_can_stop();
-                    scan_can_ui_finish_if_done();
-                }
+                scan_can_ui_toggle();
             } else if (s_screen == UI_SCAN_OBD) {
                 if (s_sobd_confirm) {
                     if (scan_obd_ui_start(SCAN_OBD_MODE_04)) {
                         s_sobd_confirm = 0;
                         redraw_scan_obd();
                     }
-                } else if (!s_sobd_active) {
-                    if (scan_obd_ui_start(s_sobd_modes)) {
-                        redraw_scan_obd();
-                    }
                 } else {
-                    scan_obd_ui_stop();
-                    redraw_scan_obd();
-                    set_status("остановлено");
+                    scan_obd_ui_toggle();
                 }
             } else if (s_screen == UI_SCAN_I2C_LIST || s_screen == UI_SCAN_MB_LIST) {
                 uint8_t idx = (uint8_t)(s_scan_list_page * 5u);
@@ -4687,29 +4968,24 @@ static void handle_touch(uint16_t x, uint16_t y)
     }
 
     if (s_screen == UI_SCAN_CAN) {
-        if (s_scan_can_active) {
-            if (hit(&s_scan_can_stop, x, y)) {
-                scan_can_stop();
-                scan_can_ui_finish_if_done();
-            } else if (hit(&s_scan_can_back, x, y)) {
-                scan_can_ui_stop();
-                go_scan_menu();
-            }
-            return;
-        }
         if (hit(&s_scan_can_rate, x, y)) {
-            s_scan_can_rate_idx = (uint8_t)((s_scan_can_rate_idx + 1u) % CAN_RATE_COUNT);
-            update_scan_can_labels();
-            redraw_scan_can();
-        } else if (hit(&s_scan_can_dur, x, y)) {
-            s_scan_can_dur_idx = (uint8_t)((s_scan_can_dur_idx + 1u) % SCAN_CAN_DUR_COUNT);
-            update_scan_can_labels();
-            redraw_scan_can();
-        } else if (hit(&s_scan_can_run, x, y)) {
-            if (scan_can_ui_start()) {
+            if (!s_scan_can_active) {
+                s_scan_can_rate_idx = (uint8_t)((s_scan_can_rate_idx + 1u) % CAN_RATE_COUNT);
+                update_scan_can_labels();
                 redraw_scan_can();
             }
+        } else if (hit(&s_scan_can_dur, x, y)) {
+            if (!s_scan_can_active) {
+                s_scan_can_dur_idx = (uint8_t)((s_scan_can_dur_idx + 1u) % SCAN_CAN_DUR_COUNT);
+                update_scan_can_labels();
+                redraw_scan_can();
+            }
+        } else if (hit(&s_scan_can_run, x, y)) {
+            scan_can_ui_toggle();
         } else if (hit(&s_scan_can_back, x, y)) {
+            if (s_scan_can_active) {
+                scan_can_ui_stop();
+            }
             go_scan_menu();
         }
         return;
@@ -4761,10 +5037,8 @@ static void handle_touch(uint16_t x, uint16_t y)
             return;
         }
         if (s_sobd_active) {
-            if (hit(&s_sobd_stop, x, y)) {
-                scan_obd_ui_stop();
-                redraw_scan_obd();
-                set_status("остановлено");
+            if (hit(&s_sobd_run, x, y)) {
+                scan_obd_ui_toggle();
             } else if (hit(&s_sobd_back, x, y)) {
                 scan_obd_ui_stop();
                 go_scan_menu();
@@ -4804,9 +5078,7 @@ static void handle_touch(uint16_t x, uint16_t y)
             return;
         }
         if (hit(&s_sobd_run, x, y)) {
-            if (scan_obd_ui_start(s_sobd_modes)) {
-                redraw_scan_obd();
-            }
+            scan_obd_ui_toggle();
             return;
         }
         if (hit(&s_sobd_clr, x, y)) {
@@ -4823,7 +5095,7 @@ static void handle_touch(uint16_t x, uint16_t y)
 
     if (s_screen == UI_SCAN_I2C) {
         if (hit(&s_i2c_scan, x, y)) {
-            do_scan_i2c();
+            scan_i2c_ui_toggle();
         } else if (hit(&s_i2c_back, x, y)) {
             go_scan_menu();
         }
@@ -4832,11 +5104,15 @@ static void handle_touch(uint16_t x, uint16_t y)
 
     if (s_screen == UI_SCAN_MB) {
         if (hit(&s_mb_baud, x, y)) {
-            cycle_mb_baud();
+            if (!s_mb_scan_active) {
+                cycle_mb_baud();
+            }
         } else if (hit(&s_mb_fmt, x, y)) {
-            cycle_mb_fmt();
+            if (!s_mb_scan_active) {
+                cycle_mb_fmt();
+            }
         } else if (hit(&s_mb_scan, x, y)) {
-            do_scan_modbus();
+            scan_mb_ui_toggle();
         } else if (hit(&s_mb_back, x, y)) {
             go_scan_menu();
         }
@@ -4910,7 +5186,7 @@ static void handle_touch(uint16_t x, uint16_t y)
             if (i2c) {
                 s_map_i2c_start_i = (uint8_t)((s_map_i2c_start_i + 1u) % 4u);
             } else {
-                s_map_mb_start_i = (uint8_t)((s_map_mb_start_i + 1u) % 3u);
+                s_map_mb_start_i = (uint8_t)((s_map_mb_start_i + 1u) % MAP_MB_START_COUNT);
             }
             s_map_have = 0;
             redraw_scan_map(i2c);
@@ -4922,7 +5198,7 @@ static void handle_touch(uint16_t x, uint16_t y)
             if (i2c) {
                 s_map_i2c_len_i = (uint8_t)((s_map_i2c_len_i + 1u) % 3u);
             } else {
-                s_map_mb_qty_i = (uint8_t)((s_map_mb_qty_i + 1u) % 4u);
+                s_map_mb_qty_i = (uint8_t)((s_map_mb_qty_i + 1u) % MAP_MB_QTY_COUNT);
             }
             s_map_have = 0;
             redraw_scan_map(i2c);
@@ -5108,6 +5384,10 @@ void ui_poll(void)
                 s_last_map_draw_ms = now;
                 map_draw_sniff_log();
             }
+        } else if (s_screen == UI_SCAN_MB && s_mb_scan_active) {
+            scan_mb_ui_step();
+        } else if (s_screen == UI_SCAN_I2C && s_i2c_scan_active) {
+            scan_i2c_ui_step();
         } else if (s_screen == UI_SCAN_OBD && s_sobd_active) {
             scan_obd_poll();
             static uint32_t s_last_sobd_draw_ms;
@@ -5121,10 +5401,16 @@ void ui_poll(void)
                     char st[40];
                     uint8_t pct = scan_obd_progress_pct();
                     scan_obd_status_text(st, sizeof(st));
-                    snprintf(s_sobd_prog, sizeof(s_sobd_prog), "%u%% %s",
-                             (unsigned)pct, st[0] ? st : "");
+                    if (s_sobd_active) {
+                        snprintf(s_sobd_prog, sizeof(s_sobd_prog), "%u%% %s",
+                                 (unsigned)pct, st[0] ? st : "");
+                    } else {
+                        snprintf(s_sobd_prog, sizeof(s_sobd_prog), "лог: OBDMAP  Mode галочки");
+                    }
                     ili9341_fill_rect(8, 168, 304, 14, COLOR_BLACK);
                     ili9341_draw_str(8, 168, s_sobd_prog, COLOR_YELLOW, COLOR_BLACK, 1);
+                    scan_obd_live_text(s_scan_live_line, sizeof(s_scan_live_line));
+                    scan_live_paint(SCAN_LIVE_Y_OBD);
                 }
             }
             scan_obd_ui_finish_if_done();
@@ -5136,13 +5422,20 @@ void ui_poll(void)
                     char st[40];
                     uint8_t pct = scan_can_progress_pct();
                     scan_can_status_text(st, sizeof(st));
-                    snprintf(s_scan_can_prog, sizeof(s_scan_can_prog),
-                             "%u%% IDs=%u load=%u%% %s",
-                             (unsigned)pct, (unsigned)scan_can_count(),
-                             (unsigned)sniff_can_bus_load_pct(),
-                             st[0] ? st : "");
+                    if (s_scan_can_active) {
+                        snprintf(s_scan_can_prog, sizeof(s_scan_can_prog),
+                                 "%u%% IDs=%u load=%u%% %s",
+                                 (unsigned)pct, (unsigned)scan_can_count(),
+                                 (unsigned)sniff_can_bus_load_pct(),
+                                 st[0] ? st : "");
+                    } else {
+                        snprintf(s_scan_can_prog, sizeof(s_scan_can_prog),
+                                 "лог: CANMAP  listen-only");
+                    }
                     ili9341_fill_rect(8, 184, 304, 14, COLOR_BLACK);
                     ili9341_draw_str(8, 184, s_scan_can_prog, COLOR_YELLOW, COLOR_BLACK, 1);
+                    scan_can_live_text(s_scan_live_line, sizeof(s_scan_live_line));
+                    scan_live_paint(SCAN_LIVE_Y_CAN);
                 }
             }
             scan_can_ui_finish_if_done();
@@ -5153,7 +5446,11 @@ void ui_poll(void)
     static uint8_t s_touch_held;
 
     if (now - s_last_poll_ms < 40) {
-        return;
+        bool scan_fast = (s_screen == UI_SCAN_MB && s_mb_scan_active) ||
+                         (s_screen == UI_SCAN_I2C && s_i2c_scan_active);
+        if (!scan_fast) {
+            return;
+        }
     }
     s_last_poll_ms = now;
 

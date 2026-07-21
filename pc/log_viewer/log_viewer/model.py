@@ -1,9 +1,12 @@
 """Модель таблицы логов и прокси-фильтр."""
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QSortFilterProxyModel
-from PySide6.QtGui import QColor, QBrush
+import re
 
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QSortFilterProxyModel
+from PySide6.QtGui import QBrush
+
+from .colors import COLORS
 from .parsers.base import LogRecord, ParseResult, Protocol
 from .pairing import build_pairs
 
@@ -83,13 +86,32 @@ COLUMNS: dict[Protocol, list[tuple[str, str]]] = {
     ],
 }
 
-_TX = QColor(40, 90, 160)
-_RX = QColor(30, 120, 70)
-_ERR = QColor(180, 40, 40)
-_MARK = QColor(140, 100, 20)
-_OTHER = QColor(90, 90, 90)
-_PAIR_BG = QColor(255, 245, 180)
-_PAIR_SEL_BG = QColor(255, 220, 120)
+_ADDR_KEYS = frozenset({"adr", "slave"})
+
+
+def parse_address_value(val: str) -> int | None:
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        if s.lower().startswith("0x"):
+            return int(s, 16)
+        if re.fullmatch(r"\d+", s):
+            return int(s, 10)
+        if re.fullmatch(r"[0-9A-Fa-f]+", s):
+            return int(s, 16)
+        return int(s, 0)
+    except ValueError:
+        return None
+
+
+def format_address(val: str, as_hex: bool) -> str:
+    n = parse_address_value(val)
+    if n is None:
+        return str(val)
+    if as_hex:
+        return f"0x{n:02X}" if n <= 0xFF else f"0x{n:X}"
+    return str(n)
 
 
 def hex_to_ascii(hex_str: str) -> str:
@@ -141,6 +163,7 @@ class LogTableModel(QAbstractTableModel):
         self._highlight: set[int] = set()
         self._decode_cache: dict[int, str] = {}
         self._ascii_as_rtu = False
+        self._addr_as_hex = False
 
     def set_result(self, result: ParseResult | None) -> None:
         self.beginResetModel()
@@ -149,6 +172,7 @@ class LogTableModel(QAbstractTableModel):
         self._highlight = set()
         self._decode_cache = {}
         self._ascii_as_rtu = False
+        self._addr_as_hex = False
         if result:
             self._cols = COLUMNS.get(result.protocol, COLUMNS[Protocol.UNKNOWN])
         else:
@@ -158,6 +182,10 @@ class LogTableModel(QAbstractTableModel):
     @property
     def ascii_as_rtu(self) -> bool:
         return self._ascii_as_rtu
+
+    @property
+    def addr_as_hex(self) -> bool:
+        return self._addr_as_hex
 
     def toggle_ascii_rtu(self) -> bool:
         """ASCII ↔ RTU. True = сейчас RTU."""
@@ -170,11 +198,32 @@ class LogTableModel(QAbstractTableModel):
             self.dataChanged.emit(left, right, [Qt.DisplayRole, Qt.ToolTipRole])
         return self._ascii_as_rtu
 
+    def toggle_addr_hex(self) -> bool:
+        """BIN (dec) ↔ HEX. True = сейчас HEX."""
+        self._addr_as_hex = not self._addr_as_hex
+        if self.rowCount() and self.columnCount():
+            self.headerDataChanged.emit(Qt.Horizontal, 0, self.columnCount() - 1)
+            left = self.index(0, 0)
+            right = self.index(self.rowCount() - 1, self.columnCount() - 1)
+            self.dataChanged.emit(left, right, [Qt.DisplayRole, Qt.ToolTipRole])
+        return self._addr_as_hex
+
     def ascii_column(self) -> int:
         for i, (key, _) in enumerate(self._cols):
             if key == "ascii":
                 return i
         return -1
+
+    def addr_column(self) -> int:
+        for i, (key, _) in enumerate(self._cols):
+            if key in _ADDR_KEYS:
+                return i
+        return -1
+
+    def is_addr_column(self, col: int) -> bool:
+        if 0 <= col < len(self._cols):
+            return self._cols[col][0] in _ADDR_KEYS
+        return False
 
     def set_decode_summaries(self, summaries: dict[int, str]) -> None:
         """Краткие строки декода для колонки «Декод»."""
@@ -227,9 +276,14 @@ class LogTableModel(QAbstractTableModel):
         if role == Qt.DisplayRole:
             if key == "ascii":
                 return "RTU" if self._ascii_as_rtu else "ASCII"
+            if key in _ADDR_KEYS:
+                return "HEX" if self._addr_as_hex else "BIN"
             return title
-        if role == Qt.ToolTipRole and key == "ascii":
-            return "Клик: переключить ASCII ↔ RTU"
+        if role == Qt.ToolTipRole:
+            if key == "ascii":
+                return "Клик: переключить ASCII ↔ RTU"
+            if key in _ADDR_KEYS:
+                return "Клик: переключить BIN ↔ HEX"
         return None
 
     def data(self, index: QModelIndex, role=Qt.DisplayRole):
@@ -245,7 +299,9 @@ class LogTableModel(QAbstractTableModel):
             return self._fg(rec)
         if role == Qt.BackgroundRole:
             if row in self._highlight:
-                return QBrush(_PAIR_SEL_BG if len(self._highlight) <= 2 else _PAIR_BG)
+                return QBrush(
+                    COLORS.pair_sel_bg if len(self._highlight) <= 2 else COLORS.pair_bg
+                )
             return None
         if role == Qt.UserRole:
             return rec
@@ -289,6 +345,13 @@ class LogTableModel(QAbstractTableModel):
             if "ascii" in rec.fields:
                 return str(rec.fields["ascii"])
             return hex_to_ascii(rec.payload_hex)
+        if key in _ADDR_KEYS:
+            raw = str(rec.fields.get(key, ""))
+            if not raw:
+                return ""
+            return format_address(raw, self._addr_as_hex)
+        if key == "addr":
+            return str(rec.fields.get("addr", ""))
         if key == "decoded":
             skip = {"id", "svc", "pid", "did", "pci", "n", "datd"}
             parts = [
@@ -301,17 +364,10 @@ class LogTableModel(QAbstractTableModel):
 
     def _fg(self, rec: LogRecord) -> QBrush:
         if rec.is_error:
-            return QBrush(_ERR)
+            return QBrush(COLORS.table_err)
         if rec.is_marker:
-            return QBrush(_MARK)
-        d = rec.direction.upper()
-        if d == "TX" or d == "BAD":
-            return QBrush(_TX if d == "TX" else _ERR)
-        if d == "RX" or d == "ISOTP":
-            return QBrush(_RX)
-        if rec.kind == "other":
-            return QBrush(_OTHER)
-        return QBrush(_RX)
+            return QBrush(COLORS.table_mark)
+        return QBrush(COLORS.table_text)
 
     def flags(self, index: QModelIndex):
         if not index.isValid():

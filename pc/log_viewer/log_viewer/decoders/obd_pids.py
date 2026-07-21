@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+from .format_lines import fmt_pair
+
 
 @dataclass(frozen=True)
 class PidInfo:
@@ -307,12 +309,13 @@ def decode_obd_frame(
     if svc_i is not None:
         mode = svc_i & 0x3F
         is_resp = svc_i >= 0x40
-        lines.append(
-            f"Сервис: 0x{svc_i:02X} "
-            f"({'ответ' if is_resp else 'запрос'} mode {mode:02X})"
-        )
-    if pid_i is not None:
-        lines.append(f"PID: 0x{pid_i:02X}")
+        svc_label = f"0x{svc_i:02X} ({'ответ' if is_resp else 'запрос'} mode {mode:02X})"
+        if pid_i is not None:
+            lines.append(fmt_pair("сервис", svc_label, "PID", f"0x{pid_i:02X}"))
+        else:
+            lines.append(f"  сервис - {svc_label}")
+    elif pid_i is not None:
+        lines.append(f"  PID - 0x{pid_i:02X}")
 
     known = []
     for k, v in fields.items():
@@ -326,11 +329,14 @@ def decode_obd_frame(
         info = PID_DB[pid_i]
         try:
             val = info.decode(value_bytes)
-            lines.append(f"  база PID: {info.name}")
-            lines.append(f"  формула: {info.formula}")
-            lines.append(f"  значение: {val} {info.unit}".rstrip())
+            unit = info.unit.strip()
+            val_s = f"{val} {unit}".strip() if unit else str(val)
+            lines.append(fmt_pair("PID", f"0x{pid_i:02X} ({info.name})", "значение", val_s))
         except Exception as e:
             lines.append(f"  ошибка декода: {e}")
+    elif pid_i is not None and pid_i in PID_DB and not value_bytes and svc_i is not None and svc_i >= 0x40:
+        info = PID_DB[pid_i]
+        lines.append(fmt_pair("PID", f"0x{pid_i:02X} ({info.name})", "значение", "(нет данных)"))
     elif pid_i is not None and pid_i not in PID_DB:
         lines.append("  PID нет во встроенной базе")
     elif not value_bytes and svc_i is not None and svc_i < 0x40:

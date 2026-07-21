@@ -40,6 +40,7 @@ static uint32_t s_deadline;
 static uint8_t s_expect_mode;
 static uint8_t s_expect_pid;
 static uint8_t s_expect_has_pid;
+static uint8_t s_step_ok;
 static uint8_t s_cur_mode_byte; /* for markers */
 static uint8_t s_got_any_rsp;
 
@@ -288,6 +289,7 @@ static void on_can_frame(uint32_t id, bool ext, bool rtr, uint8_t dlc, const uin
 
     s_got_any_rsp = 1;
     s_waiting = 0;
+    s_step_ok = 1;
 
     if (pdu.is_neg) {
         char line[64];
@@ -430,6 +432,7 @@ static bool start_step(const step_t *st)
     s_expect_mode = mode;
     s_expect_pid = pid;
     s_expect_has_pid = has_pid;
+    s_step_ok = 0;
     s_waiting = 1;
     s_deadline = HAL_GetTick() + OBD_TIMEOUT_MS;
     {
@@ -583,6 +586,26 @@ void scan_obd_status_text(char *dst, size_t dst_sz)
     snprintf(dst, dst_sz, "%s", s_status);
 }
 
+void scan_obd_live_text(char *dst, size_t dst_sz)
+{
+    if (!dst || dst_sz == 0) {
+        return;
+    }
+    if (s_state != SCAN_OBD_RUNNING) {
+        snprintf(dst, dst_sz, "ECU --  -");
+        return;
+    }
+    if (s_expect_has_pid) {
+        snprintf(dst, dst_sz, "M%02X PID%02X  %s",
+                 (unsigned)s_expect_mode, (unsigned)s_expect_pid,
+                 s_step_ok ? "OK" : "-");
+    } else {
+        snprintf(dst, dst_sz, "M%02X  %s",
+                 (unsigned)s_expect_mode,
+                 s_step_ok ? "OK" : "-");
+    }
+}
+
 void scan_obd_poll(void)
 {
     if (s_state != SCAN_OBD_RUNNING) {
@@ -595,6 +618,7 @@ void scan_obd_poll(void)
             snprintf(line, sizeof(line), "RX timeout mode=%02X", s_expect_mode);
             emit_line(line);
             s_waiting = 0;
+            s_step_ok = 0;
             /* продолжаем — ECU мог не ответить на PID */
         } else {
             return;

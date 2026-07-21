@@ -136,11 +136,6 @@ static void MX_GPIO_Init(void)
     HAL_GPIO_Init(SNIFF_RS485_DE_PORT, &gpio);
     HAL_GPIO_WritePin(SNIFF_RS485_DE_PORT, SNIFF_RS485_DE_PIN, GPIO_PIN_RESET);
 
-    /* RS485 VCC enable PB12 — off until sniff/scan */
-    gpio.Pin = SNIFF_RS485_PWR_PIN;
-    HAL_GPIO_Init(SNIFF_RS485_PWR_PORT, &gpio);
-    SNIFF_RS485_PWR_OFF();
-
     /* W25Q CS PA4 — HIGH idle, VERY_HIGH под 42 МГц SPI */
     gpio.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
     gpio.Pin = W25Q_CS_PIN;
